@@ -85,6 +85,9 @@ pub type Loader {
     bool foundModule;
     ref string loading[];
     u32 loadingCount;
+    ref BuildList build;
+    bool buildKnown;
+    Err buildErr;
 }
 
 /// Starts loading into `merged`, with `diag` for the errors it finds.
@@ -100,6 +103,9 @@ pub void Loader.start(Program merged, Diagnostics diag) {
     this.foundModule = false;
     this.loading = string.createArray(4);
     this.loadingCount = 0;
+    this.build = BuildList.create();
+    this.buildKnown = false;
+    this.buildErr = Err.none;
 }
 
 /// Searches this folder too for the files an `import "x.act";` names.
@@ -127,6 +133,8 @@ pub void Loader.finish() {
     if (this.startDir.exists()) this.startDir.destroy();
     if (this.moduleRoot.exists()) this.moduleRoot.destroy();
     if (this.moduleName.exists()) this.moduleName.destroy();
+    if (this.build.exists()) this.build.destroy();
+    this.buildKnown = false;
     this.loadingCount = 0;
     this.incCount = 0;
 }
@@ -262,6 +270,33 @@ Err Loader.listActFiles(string folder, ref string out[], u32 count[]) {
     return Err.none;
 }
 
+/// The modules this build uses, worked out once: the first import of another
+/// module's package asks for it.
+Err Loader.theBuildList() {
+    if (this.buildKnown) return this.buildErr;
+    this.buildKnown = true;
+    (ModuleFile main, bool found, Err fe) = findModuleFile(this.startDir, this.diag);
+    if (fe.failed()) {
+        this.buildErr = fe;
+        return fe;
+    }
+    if (!found) {
+        string msg[] = "no action.json naming a module is here or in a folder above";
+        this.buildErr = this.diag.fail(msg);
+        return this.buildErr;
+    }
+    (BuildList list, Err be) = buildList(main, this.diag);
+    if (main.root.exists()) main.destroy();
+    if (be.failed()) {
+        this.buildErr = be;
+        return be;
+    }
+    this.build.destroy();
+    this.build = list;
+    this.buildErr = Err.none;
+    return Err.none;
+}
+
 /// Makes a place in the packages for one more, and gives its number.
 u32 Loader.reservePackage() {
     if (!this.packages.items.exists()) this.packages.items = PackageInfo.createArray(8);
@@ -293,20 +328,57 @@ u32 Loader.reservePackage() {
         }
         head.destroy();
     }
-    if (!mine) {
+    string prefix[] = strings.copy("", 0, 0);
+    string folder[] = strings.copy("", 0, 0);
+    if (mine) {
+        (string pre[], Err pe) = packagePrefix(rel, ipath, loc, this.diag);
+        if (pe.failed()) {
+            rel.destroy();
+            prefix.destroy();
+            folder.destroy();
+            return (0, pe);
+        }
+        prefix.destroy();
+        prefix = pre;
+        string joined[] = path.join(this.moduleRoot, rel);
+        folder.destroy();
+        folder = joined;
         rel.destroy();
-        string msg[] = $"{loc}: no package '{ipath}' in module '{this.moduleName}': another module's packages are not read yet";
-        Err e = this.diag.fail(msg);
-        msg.destroy();
-        return (0, e);
-    }
-    (string prefix[], Err pe) = packagePrefix(rel, ipath, loc, this.diag);
-    if (pe.failed()) {
+    } else {
         rel.destroy();
-        return (0, pe);
+        Err be = this.theBuildList();
+        if (be.failed()) {
+            prefix.destroy();
+            folder.destroy();
+            return (0, be);
+        }
+        s32 idx = this.build.moduleOf(ipath);
+        if (idx < 0) {
+            string hint[] = commandHint("--fetch");
+            string msg[] = $"{loc}: no required module provides the package '{ipath}'; add its module to \"requires\" in {this.moduleRoot}/action.json, then {hint}";
+            Err e = this.diag.fail(msg);
+            prefix.destroy();
+            folder.destroy();
+            return (0, e);
+        }
+        u32 m = u32(idx);
+        string depPath[] = $"{this.build.modules.items[m].target}";
+        string depDir[] = $"{this.build.modules.items[m].dir}";
+        string depRel[] = strings.copy("", 0, 0);
+        if (!ipath.equals(depPath)) {
+            depRel.destroy();
+            depRel = strings.copy(ipath, depPath.len + 1, ipath.len);
+        }
+        string pre[] = modulePrefix(depPath, depRel);
+        prefix.destroy();
+        prefix = pre;
+        string joined[] = path.join(depDir, depRel);
+        folder.destroy();
+        folder = joined;
+        depPath.destroy();
+        depDir.destroy();
+        depRel.destroy();
     }
-    string folder[] = path.join(this.moduleRoot, rel);
-    rel.destroy();
     if (!dirIsThere(folder)) {
         string msg[] = $"{loc}: package '{ipath}' not found: there is no folder '{folder}'";
         Err e = this.diag.fail(msg);

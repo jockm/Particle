@@ -15,13 +15,15 @@ Add packages, modules, ParticleMan's `--type` builds and CSP channels to `lib/to
 - [x] Read how the Dart compiler does packages, modules, `--type` builds and channels, and list what AT 10.16 takes from each (road_to_action_tools.md, 7.5)
 - [x] Add packages: `packages.act` (the module root, `package` and `import` scanning, the token rewrite) and `loader.act` (a unit's files, the two passes, the `init` order); `action.act` loads with them
 - [x] Add packages to `checker.act` and `codegen_particle.act`: a package's `init` and `teardown` are found by their plain name (`baseName`), and numbered labels keep them apart; `main` and a `pub init` in a package are errors
-- [ ] Add modules to `action.act`: `action.json` (`requires`), `action.sum`, the cache, `vendor/`, `--fetch`, `--vendor`, `--verify`
+- [x] Add modules to `action.act`: `action.json` (`requires`), `action.sum`, the cache, `vendor/`, `--fetch`, `--vendor`, `--verify`
 - [ ] Add `--type program`, `module`, `library` and `driver` for the `particleman` build OS to `codegen_particle.act` (SPEC.md, section 5)
 - [ ] Add CSP channels to `codegen_particle.act`: sending, receiving and waiting
 - [x] Add a packages case to `port_test.py`: a module with two packages, an alias, a package `init`, and the internal names in the assembly
+- [x] Add modules cases to `port_test.py`: a `path` requirement, the cache with `--fetch`, the higher of two versions chosen, `--vendor`, `--verify`, a changed vendored file, and two major versions refused
 
 ## Current State / Blockers
-- Packages work: `./runtest test-port-action` PASS (16/16 unit tests on both targets, 58/58 end-to-end programs).
+- Packages and modules work: `./runtest test-port-action` PASS (26/26 unit tests on both targets, 66/66 end-to-end checks).
 - Not taken from the Dart yet, kept here so they are not lost: the "import '...' is not used" warning (the port's Diagnostics carries errors only), and the check that a `pub` declaration uses no name that is not `pub`.
+- Only `path` and `version` requirements are checked end-to-end; `git` and `commit` requirements need the network, so they are unverified.
 - The merge of AT 10.14 and AT 10.15 into `main` comes after the tests (the user's step).
 - Blockers: none.

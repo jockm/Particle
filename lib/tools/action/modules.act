@@ -1,0 +1,2685 @@
+// lib/tools/action/modules.act
+// Modules and versions: a module's action.json, the versions the build uses,
+// the cache, action.sum and vendor/ (Road to Action Tools, 7.5; AT 10.16).
+//
+// A module is a collection of packages, usually one git repository, named by
+// a path as in Go (`github.com/jockm/plib`). Its action.json names it and
+// lists the modules it needs:
+//
+//   {
+//     "action": {
+//       "module": { "name": "github.com/jockm/firmware" },
+//       "requires": {
+//         "github.com/jockm/plib": { "version": "v1.4.0" },
+//         "github.com/jockm/proto": { "path": "../proto" }
+//       }
+//     }
+//   }
+//
+// A version is a git tag vMAJOR.MINOR.PATCH, with an optional pre-release
+// part. "commit" names a commit instead, "git" the repository's address when
+// it is not `https://` and the module path, and "path" a folder instead of a
+// fetched version (only in the main module's action.json).
+//
+// The versions used are chosen by minimal version selection: every module
+// states the lowest version of each module it needs, and the build uses the
+// highest of those, across the whole requirement graph. One build may hold
+// only one major version of a module.
+//
+// The compiler never touches the network. `--fetch` fetches with git into the
+// cache (`$ACTION_CACHE`, or ~/.cache/action) and records a checksum of every
+// version in action.sum, next to action.json. `--vendor` copies the chosen
+// versions into vendor/, which, when it exists, is used instead of the cache.
+// `--verify` checks both against action.sum.
+package action;
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/json";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/path";
+import "github.com/jockm/Particle/lib/std/sha256";
+import "github.com/jockm/Particle/lib/std/strings";
+
+// ----------------------------------------------------------------- versions
+
+/// Reads the number at `at` of `text`: where it ends, what it is, and whether
+/// it is written as a number may be (not with a 0 in front, except "0").
+(u32, u32, bool) readNumber(string text, u32 at) {
+    u32 i = at;
+    u32 value = 0;
+    while (i < text.len && strings.isDigit(text[i])) {
+        if (value < 100000000) value = value * 10 + u32(text[i] - '0');
+        i++;
+    }
+    if (i == at) return (at, 0, false);
+    if (i - at > 1 && text[at] == '0') return (at, 0, false);
+    return (i, value, true);
+}
+
+/// Whether `text` is a version: `v`, then three numbers, each between `.`,
+/// and then either nothing or `-` and a pre-release part, as in v1.4.0-beta.1.
+pub bool isVersion(string text) {
+    if (!text.exists() || text.len < 6 || text[0] != 'v') return false;
+    u32 i = 1;
+    for (u32 part : 0..3) {
+        (u32 end, _, bool ok) = readNumber(text, i);
+        if (!ok) return false;
+        i = end;
+        if (part < 2) {
+            if (i >= text.len || text[i] != '.') return false;
+            i++;
+        }
+    }
+    if (i == text.len) return true;
+    if (text[i] != '-') return false;
+    i++;
+    /// One or more parts of letters, digits and `-`, each between `.`
+    u32 used = 0;
+    while (i < text.len) {
+        u8 c = text[i];
+        if (c == '.') {
+            if (used == 0) return false;
+            used = 0;
+        } else if (strings.isDigit(c) || strings.isLetter(c) || c == '-') {
+            used++;
+        } else {
+            return false;
+        }
+        i++;
+    }
+    return used > 0;
+}
+
+/// -1 when `before` is true, and 1 when it is not.
+s32 firstIf(bool before) {
+    if (before) return -1;
+    return 1;
+}
+
+bool allDigits(string text, u32 from, u32 to) {
+    if (to <= from) return false;
+    for (u32 i : from..to) {
+        if (!strings.isDigit(text[i])) return false;
+    }
+    return true;
+}
+
+u32 numberAt(string text, u32 from, u32 to) {
+    u32 value = 0;
+    for (u32 i : from..to) {
+        if (value < 100000000) value = value * 10 + u32(text[i] - '0');
+    }
+    return value;
+}
+
+/// How two parts of a pre-release part order: a number before letters, two
+/// numbers by what they are, two sets of letters as text.
+s32 comparePreParts(string a, u32 aFrom, u32 aTo, string b, u32 bFrom, u32 bTo) {
+    bool an = allDigits(a, aFrom, aTo);
+    bool bn = allDigits(b, bFrom, bTo);
+    if (an && bn) {
+        u32 x = numberAt(a, aFrom, aTo);
+        u32 y = numberAt(b, bFrom, bTo);
+        if (x == y) return 0;
+        return firstIf(x < y);
+    }
+    if (an) return -1;
+    if (bn) return 1;
+    u32 n = 0;
+    while (aFrom + n < aTo && bFrom + n < bTo) {
+        u8 x = a[aFrom + n];
+        u8 y = b[bFrom + n];
+        if (x != y) return firstIf(x < y);
+        n++;
+    }
+    u32 aLen = aTo - aFrom;
+    u32 bLen = bTo - bFrom;
+    if (aLen == bLen) return 0;
+    return firstIf(aLen < bLen);
+}
+
+/// How `a` orders against `b`: -1 before it, 0 the same, 1 after it. A version
+/// with no pre-release part comes after one that has it.
+pub s32 compareVersions(string a, string b) {
+    u32 ai = 1;
+    u32 bi = 1;
+    for (u32 part : 0..3) {
+        (u32 aEnd, u32 aValue, _) = readNumber(a, ai);
+        (u32 bEnd, u32 bValue, _) = readNumber(b, bi);
+        ai = aEnd;
+        bi = bEnd;
+        if (aValue != bValue) return firstIf(aValue < bValue);
+        if (part < 2) {
+            ai++;
+            bi++;
+        }
+    }
+    if (ai >= a.len && bi >= b.len) return 0;
+    if (ai >= a.len) return 1;
+    if (bi >= b.len) return -1;
+    ai++;
+    bi++;
+    while (true) {
+        if (ai >= a.len && bi >= b.len) return 0;
+        if (ai >= a.len) return -1;
+        if (bi >= b.len) return 1;
+        u32 aFrom = ai;
+        while (ai < a.len && a[ai] != '.') ai++;
+        u32 bFrom = bi;
+        while (bi < b.len && b[bi] != '.') bi++;
+        s32 c = comparePreParts(a, aFrom, ai, b, bFrom, bi);
+        if (c != 0) return c;
+        if (ai < a.len) ai++;
+        if (bi < b.len) bi++;
+    }
+}
+
+// -------------------------------------------------------------- module paths
+
+/// Whether one part of a module path is letters and digits, with single `.`
+/// or `-` between them.
+bool goodPathPart(string part) {
+    if (!part.exists() || part.len == 0) return false;
+    bool seenChar = false;
+    for (u32 i : 0..part.len) {
+        u8 c = part[i];
+        if (strings.isLetter(c) || strings.isDigit(c)) {
+            seenChar = true;
+        } else if (c == '.' || c == '-') {
+            if (!seenChar) return false;
+            seenChar = false;
+        } else {
+            return false;
+        }
+    }
+    return seenChar;
+}
+
+/// "" when `p` is a valid module path; otherwise why it is not. A module that
+/// is fetched has a dot in its first part (`github.com/...`).
+pub string[] modulePathProblem(string p, bool fetched) {
+    string none[] = strings.copy("", 0, 0);
+    if (!p.exists() || p.len == 0) {
+        string msg[] = $"'' is not a module path: each part between '/' is letters and digits, with single '.' or '-' between them";
+        none.destroy();
+        return msg;
+    }
+    u32 from = 0;
+    u32 i = 0;
+    while (i <= p.len) {
+        if (i == p.len || p[i] == '/') {
+            string part[] = strings.copy(p, from, i);
+            bool ok = goodPathPart(part);
+            part.destroy();
+            if (!ok) {
+                string msg[] = $"'{p}' is not a module path: each part between '/' is letters and digits, with single '.' or '-' between them";
+                none.destroy();
+                return msg;
+            }
+            from = i + 1;
+        }
+        i++;
+    }
+    if (fetched) {
+        u32 firstEnd = 0;
+        while (firstEnd < p.len && p[firstEnd] != '/') firstEnd++;
+        bool dotted = false;
+        for (u32 k : 0..firstEnd) {
+            if (p[k] == '.') dotted = true;
+        }
+        if (!dotted) {
+            string msg[] = $"'{p}' is not a module path that can be fetched: its first part names a server and has a dot, as in 'github.com/you/lib'";
+            none.destroy();
+            return msg;
+        }
+    }
+    return none;
+}
+
+/// The prefix of the internal names of the package in folder `rel` of the
+/// module `modulePath`: `/` becomes `.`, `.` becomes `_` and `-` becomes `__`,
+/// so `github.com/jockm/plib` and `console` are `github_com.jockm.plib.console`.
+pub string[] modulePrefix(string modulePath, string rel) {
+    strings.Builder to;
+    defer to.destroy();
+    for (u32 i : 0..modulePath.len) {
+        u8 c = modulePath[i];
+        if (c == '/') {
+            to.put(".");
+        } else if (c == '.') {
+            to.put("_");
+        } else if (c == '-') {
+            to.put("__");
+        } else {
+            to.putByte(c);
+        }
+    }
+    if (rel.exists() && rel.len > 0) {
+        to.put(".");
+        for (u32 i : 0..rel.len) {
+            u8 c = rel[i];
+            if (c == '/') to.put(".");
+            else to.putByte(c);
+        }
+    }
+    return to.take();
+}
+
+// ------------------------------------------------------------ action.json
+
+/// One entry of `requires`: the module it names, and one of a version, a
+/// commit or a folder (`localPath`). `git` is the address to fetch from, when
+/// it is not `https://` and the module path.
+pub type Requirement {
+    pub string target[];
+    pub string version[];
+    pub string git[];
+    pub string localPath[];
+    pub string commit[];
+}
+
+pub void Requirement.destroy() {
+    if (this.target.exists()) this.target.destroy();
+    if (this.version.exists()) this.version.destroy();
+    if (this.git.exists()) this.git.destroy();
+    if (this.localPath.exists()) this.localPath.destroy();
+    if (this.commit.exists()) this.commit.destroy();
+}
+
+/// The entries of `requires`.
+pub type RequirementList {
+    pub Requirement items[];
+    pub u32 count;
+}
+
+/// The entry for `p`, or -1 when there is none.
+pub s32 RequirementList.find(string p) {
+    if (!this.items.exists() || !p.exists()) return -1;
+    for (u32 i : 0..this.count) {
+        if (this.items[i].target.exists() && this.items[i].target.equals(p)) return s32(i);
+    }
+    return -1;
+}
+
+/// Adds an entry with all of its parts copied.
+void RequirementList.add(string p, string version, string git, string localPath, string commit) {
+    if (!this.items.exists()) this.items = Requirement.createArray(4);
+    if (this.count == this.items.len) this.items.resize(this.items.len * 2);
+    this.items[this.count].target = strings.copy(p, 0, p.len);
+    this.items[this.count].version = strings.copy(version, 0, version.len);
+    this.items[this.count].git = strings.copy(git, 0, git.len);
+    this.items[this.count].localPath = strings.copy(localPath, 0, localPath.len);
+    this.items[this.count].commit = strings.copy(commit, 0, commit.len);
+    this.count++;
+}
+
+pub void RequirementList.destroy() {
+    if (this.items.exists()) this.items.destroyArray();
+    this.count = 0;
+}
+
+/// A module's action.json: where it is, its name and what it requires.
+pub type ModuleFile {
+    pub string root[];
+    pub string name[];
+    pub RequirementList requires;
+}
+
+pub void ModuleFile.destroy() {
+    if (this.root.exists()) this.root.destroy();
+    if (this.name.exists()) this.name.destroy();
+    this.requires.destroy();
+}
+
+/// The action.sum next to the action.json.
+pub string[] ModuleFile.sumPath() {
+    return path.join(this.root, "action.sum");
+}
+
+/// The folder the modules it uses are copied into.
+pub string[] ModuleFile.vendorDir() {
+    return path.join(this.root, "vendor");
+}
+
+/// Whether the commit of a requirement is a commit: lowercase hex, at least
+/// seven characters and at most forty.
+bool goodCommit(string commit) {
+    if (!commit.exists() || commit.len < 7 || commit.len > 40) return false;
+    for (u32 i : 0..commit.len) {
+        u8 c = commit[i];
+        if (!strings.isDigit(c) && (c < 'a' || c > 'f')) return false;
+    }
+    return true;
+}
+
+/// The `"requires"` of a module's action.json, added to `out`. The error says
+/// what is wrong with an entry.
+Err readRequires(json.Value section, string file, RequirementList out, Diagnostics diag) {
+    if (!section.has("requires")) return Err.none;
+    json.Value req = section.get("requires");
+    if (!req.exists() || req.kind != json.Kind.MAP) {
+        string msg[] = $"{file}: \"requires\" must be an object";
+        return diag.fail(msg);
+    }
+    (u32 at, bool more) = req.iterBegin();
+    while (more) {
+        string pathText[] = $"{req.iterKey(at)}";
+        json.Value entry = req.iterValue(at);
+        (u32 next, bool nextMore) = req.iterNext(at);
+        at = next;
+        more = nextMore;
+        if (!entry.exists() || entry.kind != json.Kind.MAP) {
+            string msg[] = $"{file}: requirement '{pathText}': must be an object such as {{ \"version\": \"v1.2.0\" }}";
+            pathText.destroy();
+            return diag.fail(msg);
+        }
+        string version[] = strings.copy("", 0, 0);
+        string git[] = strings.copy("", 0, 0);
+        string localPath[] = strings.copy("", 0, 0);
+        string commit[] = strings.copy("", 0, 0);
+        bool bad = false;
+        if (entry.has("version")) {
+            json.Value v = entry.get("version");
+            bool isText = v.exists() && v.kind == json.Kind.STRING;
+            string text[] = strings.copy("", 0, 0);
+            if (isText) {
+                string got[] = $"{v.asString()}";
+                text.destroy();
+                text = got;
+            }
+            if (!isText || !isVersion(text)) {
+                if (isText) {
+                    string msg[] = $"{file}: requirement '{pathText}': '{text}' is not a version: write a git tag such as v1.2.0";
+                    bad = true;
+                    text.destroy();
+                    _ = diag.fail(msg);
+                } else {
+                    string msg[] = $"{file}: requirement '{pathText}': \"version\" must be a string";
+                    bad = true;
+                    text.destroy();
+                    _ = diag.fail(msg);
+                }
+            } else {
+                version.destroy();
+                version = text;
+            }
+        }
+        if (!bad && entry.has("git")) {
+            json.Value g = entry.get("git");
+            if (!g.exists() || g.kind != json.Kind.STRING) {
+                string msg[] = $"{file}: requirement '{pathText}': \"git\" must be a string";
+                bad = true;
+                _ = diag.fail(msg);
+            } else {
+                string got[] = $"{g.asString()}";
+                git.destroy();
+                git = got;
+            }
+        }
+        if (!bad && entry.has("path")) {
+            json.Value l = entry.get("path");
+            if (!l.exists() || l.kind != json.Kind.STRING) {
+                string msg[] = $"{file}: requirement '{pathText}': \"path\" must be a string";
+                bad = true;
+                _ = diag.fail(msg);
+            } else {
+                string got[] = $"{l.asString()}";
+                localPath.destroy();
+                localPath = got;
+            }
+        }
+        if (!bad && entry.has("commit")) {
+            json.Value c = entry.get("commit");
+            bool isText = c.exists() && c.kind == json.Kind.STRING;
+            string text[] = strings.copy("", 0, 0);
+            if (isText) {
+                string got[] = $"{c.asString()}";
+                text.destroy();
+                text = got;
+            }
+            if (!isText || !goodCommit(text)) {
+                if (isText) {
+                    string msg[] = $"{file}: requirement '{pathText}': '{text}' is not a commit: write its hash, or at least its first 7 characters, in lowercase";
+                    bad = true;
+                    _ = diag.fail(msg);
+                } else {
+                    string msg[] = $"{file}: requirement '{pathText}': \"commit\" must be a string";
+                    bad = true;
+                    _ = diag.fail(msg);
+                }
+                text.destroy();
+            } else {
+                commit.destroy();
+                commit = text;
+            }
+        }
+        if (!bad) {
+            u32 given = 0;
+            if (version.len > 0) given++;
+            if (commit.len > 0) given++;
+            if (localPath.len > 0) given++;
+            if (given != 1) {
+                string msg[] = $"{file}: requirement '{pathText}': needs one of \"version\", \"commit\" or \"path\"";
+                bad = true;
+                _ = diag.fail(msg);
+            }
+        }
+        if (!bad) {
+            string problem[] = modulePathProblem(pathText, localPath.len == 0);
+            if (problem.len > 0) {
+                string msg[] = $"{file}: requirement '{pathText}': {problem}";
+                bad = true;
+                problem.destroy();
+                _ = diag.fail(msg);
+            } else {
+                problem.destroy();
+            }
+        }
+        if (bad) {
+            version.destroy();
+            git.destroy();
+            localPath.destroy();
+            commit.destroy();
+            pathText.destroy();
+            if (!more) break;
+            continue;
+        }
+        out.add(pathText, version, git, localPath, commit);
+        version.destroy();
+        git.destroy();
+        localPath.destroy();
+        commit.destroy();
+        pathText.destroy();
+    }
+    return Err.none;
+}
+
+/// The action.json in `dir`: a ModuleFile and true when it names a module,
+/// and otherwise an empty one and false.
+pub (ModuleFile, bool, Err) readModuleFile(string dir, Diagnostics diag) {
+    ModuleFile none = ModuleFile.create();
+    string file[] = path.join(dir, "action.json");
+    defer file.destroy();
+    if (!fileIsThere(file)) return (none, false, Err.none);
+    (string text[], Err re) = io.readText(file);
+    if (re.failed() || !text.exists()) {
+        if (text.exists()) text.destroy();
+        string msg[] = $"{file}: cannot be read";
+        return (none, false, diag.fail(msg));
+    }
+    defer text.destroy();
+    (json.Value root, Err pe) = json.parse(text);
+    if (pe.failed() || !root.exists()) {
+        if (root.exists()) root.destroy();
+        string msg[] = $"{file}: not valid JSON";
+        return (none, false, diag.fail(msg));
+    }
+    defer root.destroy();
+    json.Value action = root.get("action");
+    if (action.exists()) {
+        (ModuleFile found, bool named, Err se) = moduleInSection(action, file, dir, diag);
+        return (found, named, se);
+    }
+    if (root.kind != json.Kind.MAP) return (none, false, Err.none);
+    (ModuleFile whole, bool namedAll, Err we) = moduleInSection(root, file, dir, diag);
+    return (whole, namedAll, we);
+}
+
+/// The module the JSON `section` names, and true; otherwise an empty one and
+/// false. `file` is where it was read, for messages.
+(ModuleFile, bool, Err) moduleInSection(json.Value section, string file, string dir, Diagnostics diag) {
+    ModuleFile none = ModuleFile.create();
+    if (!section.exists() || section.kind != json.Kind.MAP) return (none, false, Err.none);
+    if (!section.has("module")) return (none, false, Err.none);
+    json.Value module = section.get("module");
+    if (!module.exists() || module.kind != json.Kind.MAP) return (none, false, Err.none);
+    if (!module.has("name")) return (none, false, Err.none);
+    json.Value name = module.get("name");
+    if (!name.exists() || name.kind != json.Kind.STRING) return (none, false, Err.none);
+    string modName[] = $"{name.asString()}";
+    if (modName.len == 0) {
+        modName.destroy();
+        return (none, false, Err.none);
+    }
+    string problem[] = modulePathProblem(modName, false);
+    if (problem.len > 0) {
+        string msg[] = $"{file}: {problem}";
+        problem.destroy();
+        modName.destroy();
+        return (none, false, diag.fail(msg));
+    }
+    ModuleFile mf = ModuleFile.create();
+    mf.name = modName;
+    mf.root = strings.copy(dir, 0, dir.len);
+    Err reqErr = readRequires(section, file, mf.requires, diag);
+    if (reqErr.failed()) {
+        mf.destroy();
+        return (none, false, reqErr);
+    }
+    return (mf, true, Err.none);
+}
+
+/// The nearest action.json naming a module, in `startDir` or a folder above it.
+pub (ModuleFile, bool, Err) findModuleFile(string startDir, Diagnostics diag) {
+    ModuleFile none = ModuleFile.create();
+    string dir[] = strings.copy(startDir, 0, startDir.len);
+    while (dir.exists() && dir.len > 0) {
+        (ModuleFile mf, bool named, Err e) = readModuleFile(dir, diag);
+        if (e.failed()) {
+            dir.destroy();
+            return (none, false, e);
+        }
+        if (named) {
+            dir.destroy();
+            return (mf, true, Err.none);
+        }
+        string up[] = path.dir(dir);
+        bool same = up.exists() && up.equals(dir);
+        dir.destroy();
+        if (!up.exists() || up.len == 0 || same) {
+            if (up.exists()) up.destroy();
+            break;
+        }
+        dir = up;
+    }
+    if (dir.exists()) dir.destroy();
+    return (none, false, Err.none);
+}
+
+// ------------------------------------------------------------------- cache
+
+/// The folder fetched modules are kept in: `$ACTION_CACHE`, or
+/// `~/.cache/action`.
+pub string[] cacheRoot(Diagnostics diag) {
+    string text[1024];
+    (bool found, Err e) = os.getEnv("ACTION_CACHE", text);
+    if (e.failed()) {
+        string msg[] = "cannot read the environment";
+        _ = diag.fail(msg);
+    }
+    if (found && text.len > 0) return strings.copy(text, 0, text.len);
+    (found, e) = os.getEnv("HOME", text);
+    if (e.failed()) {
+        string msg[] = "cannot read the environment";
+        _ = diag.fail(msg);
+    }
+    if (!found || text.len == 0) return strings.copy(".cache/action", 0, 13);
+    strings.Builder to;
+    defer to.destroy();
+    to.put(text);
+    to.put("/.cache/action");
+    return to.take();
+}
+
+/// The folder of `p` at `version` in the cache. A capital letter is written
+/// `!` and the letter, as Go does, so that paths differing only in case stay
+/// apart on file systems that ignore case.
+pub string[] cacheDir(string p, string version, Diagnostics diag) {
+    strings.Builder to;
+    defer to.destroy();
+    to.put(cacheRoot(diag));
+    to.put("/");
+    for (u32 i : 0..p.len) {
+        u8 c = p[i];
+        if (c >= 'A' && c <= 'Z') {
+            to.putByte('!');
+            to.putByte(strings.lower(c));
+        } else {
+            to.putByte(c);
+        }
+    }
+    to.put("@");
+    to.put(version);
+    return to.take();
+}
+
+// ------------------------------------------------------------------- texts
+
+/// Whether `a` comes before `b`, character by character.
+pub bool textLess(string a, string b) {
+    if (!a.exists()) return b.exists();
+    if (!b.exists()) return false;
+    u32 n = a.len;
+    if (b.len < n) n = b.len;
+    for (u32 i : 0..n) {
+        u8 x = a[i];
+        u8 y = b[i];
+        if (x != y) return x < y;
+    }
+    return a.len < b.len;
+}
+
+/// Sorts texts, in place, the way textLess orders them.
+void sortTexts(ref string items[], u32 count) {
+    for (u32 i : 1..count) {
+        if (!items[i].exists()) continue;
+        string keep[] = items[i];
+        if (!keep.exists()) continue;
+        u32 j = i;
+        while (j > 0 && items[j - 1].exists() && textLess(keep, items[j - 1])) {
+            string moved[] = items[j - 1];
+            items[j - 1].unset();
+            items[j] = moved;
+            j--;
+        }
+        items[j] = keep;
+    }
+}
+
+/// Puts the names of the files in `dir` and in the folders below it into
+/// `out`, with `/` between parts, leaving out `.git` folders.
+Err collectFiles(string dir, string prefix, ref string out[], u32 count[], Diagnostics diag) {
+    (os.Dir d, Err e) = os.openDir(dir);
+    if (e.failed()) {
+        string msg[] = $"cannot read the folder '{dir}'";
+        return diag.fail(msg);
+    }
+    defer d.destroy();
+    string name[512];
+    while (true) {
+        name[0] = 0;
+        (bool more, Err ne) = d.next(name);
+        if (ne.failed()) {
+            string msg[] = $"cannot read the folder '{dir}'";
+            return diag.fail(msg);
+        }
+        if (!more) break;
+        string entry[] = strings.copy(name, 0, name.len);
+        string rel[] = strings.copy(entry, 0, entry.len);
+        if (prefix.exists() && prefix.len > 0) {
+            string made[] = $"{prefix}/{entry}";
+            rel.destroy();
+            rel = made;
+        }
+        string full[] = path.join(dir, entry);
+        entry.destroy();
+        os.Info info;
+        Err se = os.stat(full, info);
+        if (se.ok() && info.kind == os.Kind.DIR) {
+            if (!rel.equals(".git")) {
+                Err ce = collectFiles(full, rel, out, count, diag);
+                if (ce.failed()) {
+                    full.destroy();
+                    rel.destroy();
+                    return ce;
+                }
+            }
+        } else if (se.ok() && info.kind == os.Kind.FILE) {
+            if (count[0] == out.len) out.resize(out.len * 2);
+            out[count[0]] = rel;
+            count[0]++;
+            rel.unset();
+        }
+        if (rel.exists()) rel.destroy();
+        full.destroy();
+    }
+    return Err.none;
+}
+
+/// The checksum of the module in `dir`: SHA-256 over one line per file (the
+/// file's SHA-256 and its path), in path order.
+pub (string[], Err) dirHash(string dir, Diagnostics diag) {
+    string none[] = strings.copy("", 0, 0);
+    ref string files[] = string.createArray(16);
+    u32 count[1] = {0};
+    Err ce = collectFiles(dir, "", files, count, diag);
+    if (ce.failed()) {
+        for (u32 i : 0..count[0]) files[i].destroy();
+        files.destroyArray();
+        return (none, ce);
+    }
+    sortTexts(files, count[0]);
+    strings.Builder buf;
+    defer buf.destroy();
+    for (u32 i : 0..count[0]) {
+        string full[] = path.join(dir, files[i]);
+        (string digest[], Err fe) = sha256.file(full);
+        full.destroy();
+        if (fe.failed() || !digest.exists()) {
+            if (digest.exists()) digest.destroy();
+            for (u32 k : 0..count[0]) files[k].destroy();
+            files.destroyArray();
+            string msg[] = $"cannot read the files of '{dir}'";
+            return (none, diag.fail(msg));
+        }
+        buf.put(digest);
+        buf.put("  ");
+        buf.put(files[i]);
+        buf.putByte('\n');
+        digest.destroy();
+        files[i].destroy();
+    }
+    files.destroyArray();
+    string text[] = buf.take();
+    string hex[] = sha256.hex(text[..]);
+    text.destroy();
+    strings.Builder to;
+    defer to.destroy();
+    to.put("sha256:");
+    to.put(hex);
+    hex.destroy();
+    none.destroy();
+    return (to.take(), Err.none);
+}
+
+// --------------------------------------------------------------- action.sum
+
+/// action.sum: the checksum of each module version, by the key `path version`
+/// (or `path commit:HASH` for a commit, whose version is the value).
+pub type SumList {
+    pub ref string key[];
+    pub ref string value[];
+    pub u32 count;
+}
+
+pub s32 SumList.find(string key) {
+    if (!this.key.exists() || !key.exists()) return -1;
+    for (u32 i : 0..this.count) {
+        if (this.key[i].exists() && this.key[i].equals(key)) return s32(i);
+    }
+    return -1;
+}
+
+pub void SumList.add(string key, string value) {
+    if (!this.key.exists()) {
+        this.key = string.createArray(8);
+        this.value = string.createArray(8);
+    }
+    if (this.count == this.key.len) {
+        this.key.resize(this.key.len * 2);
+        this.value.resize(this.value.len * 2);
+    }
+    this.key[this.count] = strings.copy(key, 0, key.len);
+    this.value[this.count] = strings.copy(value, 0, value.len);
+    this.count++;
+}
+
+/// The value of `key`, and "" when it has none.
+pub string[] SumList.get(string key) {
+    s32 at = this.find(key);
+    if (at < 0) return strings.copy("", 0, 0);
+    return strings.copy(this.value[u32(at)], 0, this.value[u32(at)].len);
+}
+
+/// Puts `key` and its value, or gives a new value to it.
+pub void SumList.put(string key, string value) {
+    s32 at = this.find(key);
+    if (at < 0) {
+        this.add(key, value);
+        return;
+    }
+    u32 i = u32(at);
+    this.value[i].destroy();
+    this.value[i] = strings.copy(value, 0, value.len);
+}
+
+pub void SumList.destroy() {
+    if (this.key.exists()) {
+        for (u32 i : 0..this.count) {
+            if (this.key[i].exists()) this.key[i].destroy();
+            if (this.value[i].exists()) this.value[i].destroy();
+        }
+        this.key.destroyArray();
+    }
+    if (this.value.exists()) this.value.destroyArray();
+    this.count = 0;
+}
+
+/// The key `p version`, or `p commit:HASH`.
+pub string[] sumKey(string p, string version) {
+    string key[] = $"{p} {version}";
+    return key;
+}
+
+/// Where the space between a key's path and its version is.
+s32 sumKeySpace(string key) {
+    if (!key.exists()) return -1;
+    for (u32 i : 0..key.len) {
+        if (key[i] == ' ') return s32(i);
+    }
+    return -1;
+}
+
+/// The path of a key.
+string[] sumKeyPath(string key) {
+    s32 at = sumKeySpace(key);
+    if (at < 0) return strings.copy(key, 0, key.len);
+    return strings.copy(key, 0, u32(at));
+}
+
+/// The version of a key, or `commit:HASH`.
+string[] sumKeyVersion(string key) {
+    s32 at = sumKeySpace(key);
+    if (at < 0) return strings.copy("", 0, 0);
+    return strings.copy(key, u32(at) + 1, key.len);
+}
+
+/// How two keys order: by path, then by version, with the versions that are
+/// not versions (a commit's) after them.
+s32 compareSumKeys(string a, string b) {
+    string aPath[] = sumKeyPath(a);
+    string aVersion[] = sumKeyVersion(a);
+    string bPath[] = sumKeyPath(b);
+    string bVersion[] = sumKeyVersion(b);
+    s32 c = 0;
+    bool aLess = textLess(aPath, bPath);
+    bool bLess = textLess(bPath, aPath);
+    if (aLess) c = -1;
+    else if (bLess) c = 1;
+    if (c == 0) {
+        bool aIs = isVersion(aVersion);
+        bool bIs = isVersion(bVersion);
+        if (aIs && bIs) {
+            c = compareVersions(aVersion, bVersion);
+        } else if (aIs) {
+            c = -1;
+        } else if (bIs) {
+            c = 1;
+        } else {
+            if (textLess(aVersion, bVersion)) c = -1;
+            else if (textLess(bVersion, aVersion)) c = 1;
+        }
+    }
+    aPath.destroy();
+    aVersion.destroy();
+    bPath.destroy();
+    bVersion.destroy();
+    return c;
+}
+
+/// Sorts the keys, with their values, in the order writeSums writes them.
+void SumList.sort() {
+    for (u32 i : 1..this.count) {
+        if (!this.key[i].exists()) continue;
+        string keepKey[] = this.key[i];
+        if (!keepKey.exists()) continue;
+        string keepValue[] = this.value[i];
+        u32 j = i;
+        while (j > 0 && this.key[j - 1].exists() && compareSumKeys(keepKey, this.key[j - 1]) < 0) {
+            string movedKey[] = this.key[j - 1];
+            this.key[j - 1].unset();
+            this.key[j] = movedKey;
+            string movedValue[] = this.value[j - 1];
+            this.value[j - 1].unset();
+            this.value[j] = movedValue;
+            j--;
+        }
+        this.key[j] = keepKey;
+        this.value[j] = keepValue;
+    }
+}
+
+/// Reads action.sum at `file`. A file that is not there has no entries. A
+/// line is a path, a version and a checksum, with spaces between them; any
+/// other line is left out.
+pub (SumList, Err) readSums(string file) {
+    SumList sums = SumList.create();
+    if (!fileIsThere(file)) return (sums, Err.none);
+    (string text[], Err re) = io.readText(file);
+    if (re.failed() || !text.exists()) {
+        if (text.exists()) text.destroy();
+        return (sums, Err.none);
+    }
+    defer text.destroy();
+    u32 i = 0;
+    while (i < text.len) {
+        u32 from = i;
+        while (i < text.len && text[i] != '\n') i++;
+        u32 to = i;
+        i++;
+        while (from < to && (text[from] == ' ' || text[from] == '\t')) from++;
+        while (to > from && (text[to - 1] == ' ' || text[to - 1] == '\t' || text[to - 1] == '\r')) to--;
+        if (from >= to) continue;
+        u32 firstEnd = from;
+        while (firstEnd < to && text[firstEnd] != ' ' && text[firstEnd] != '\t') firstEnd++;
+        u32 secondFrom = firstEnd;
+        while (secondFrom < to && (text[secondFrom] == ' ' || text[secondFrom] == '\t')) secondFrom++;
+        u32 secondEnd = secondFrom;
+        while (secondEnd < to && text[secondEnd] != ' ' && text[secondEnd] != '\t') secondEnd++;
+        u32 thirdFrom = secondEnd;
+        while (thirdFrom < to && (text[thirdFrom] == ' ' || text[thirdFrom] == '\t')) thirdFrom++;
+        if (firstEnd == from || secondEnd == secondFrom || thirdFrom >= to) continue;
+        bool more = false;
+        for (u32 k : thirdFrom..to) {
+            if (text[k] == ' ' || text[k] == '\t') more = true;
+        }
+        if (more) continue;
+        string pathText[] = strings.copy(text, from, firstEnd);
+        string versionText[] = strings.copy(text, secondFrom, secondEnd);
+        string value[] = strings.copy(text, thirdFrom, to);
+        string key[] = $"{pathText} {versionText}";
+        sums.put(key, value);
+        key.destroy();
+        pathText.destroy();
+        versionText.destroy();
+        value.destroy();
+    }
+    return (sums, Err.none);
+}
+
+/// Writes action.sum at `file`, in path and version order.
+pub Err writeSums(string file, SumList sums) {
+    sums.sort();
+    strings.Builder to;
+    defer to.destroy();
+    for (u32 i : 0..sums.count) {
+        to.put(sums.key[i]);
+        to.put(" ");
+        to.put(sums.value[i]);
+        to.putByte('\n');
+    }
+    string text[] = to.take();
+    defer text.destroy();
+    return io.writeText(file, text);
+}
+
+// --------------------------------------------------------------- selection
+
+/// `path version` keys, in the order they were reached.
+pub type KeyList {
+    pub ref string items[];
+    pub u32 count;
+}
+
+pub void KeyList.add(string key) {
+    if (!this.items.exists()) this.items = string.createArray(8);
+    if (this.count == this.items.len) this.items.resize(this.items.len * 2);
+    this.items[this.count] = strings.copy(key, 0, key.len);
+    this.count++;
+}
+
+pub bool KeyList.has(string key) {
+    if (!this.items.exists() || !key.exists()) return false;
+    for (u32 i : 0..this.count) {
+        if (this.items[i].exists() && this.items[i].equals(key)) return true;
+    }
+    return false;
+}
+
+pub void KeyList.destroy() {
+    if (this.items.exists()) {
+        for (u32 i : 0..this.count) {
+            if (this.items[i].exists()) this.items[i].destroy();
+        }
+        this.items.destroyArray();
+    }
+    this.count = 0;
+}
+
+/// A module of the build: its version (empty for one used from a `path`) and
+/// its folder.
+pub type SelectedModule {
+    pub string target[];
+    pub string version[];
+    pub string dir[];
+}
+
+pub type SelectedList {
+    pub SelectedModule items[];
+    pub u32 count;
+}
+
+/// The module `p`, or -1 when the build does not use it.
+pub s32 SelectedList.find(string p) {
+    if (!this.items.exists() || !p.exists()) return -1;
+    for (u32 i : 0..this.count) {
+        if (this.items[i].target.exists() && this.items[i].target.equals(p)) return s32(i);
+    }
+    return -1;
+}
+
+pub void SelectedList.add(string p, string version, string dir) {
+    if (!this.items.exists()) this.items = SelectedModule.createArray(4);
+    if (this.count == this.items.len) this.items.resize(this.items.len * 2);
+    this.items[this.count].target = strings.copy(p, 0, p.len);
+    this.items[this.count].version = strings.copy(version, 0, version.len);
+    this.items[this.count].dir = strings.copy(dir, 0, dir.len);
+    this.count++;
+}
+
+pub void SelectedList.destroy() {
+    if (this.items.exists()) this.items.destroyArray();
+    this.count = 0;
+}
+
+/// One version a module was required at, and who required it.
+type Need {
+    pub string target[];
+    pub string version[];
+    pub string by[];
+}
+
+type NeedList {
+    pub Need items[];
+    pub u32 count;
+}
+
+void NeedList.add(string p, string version, string by) {
+    if (!this.items.exists()) this.items = Need.createArray(8);
+    if (this.count == this.items.len) this.items.resize(this.items.len * 2);
+    this.items[this.count].target = strings.copy(p, 0, p.len);
+    this.items[this.count].version = strings.copy(version, 0, version.len);
+    this.items[this.count].by = strings.copy(by, 0, by.len);
+    this.count++;
+}
+
+void NeedList.destroy() {
+    if (this.items.exists()) this.items.destroyArray();
+    this.count = 0;
+}
+
+/// One entry of the requirements still to walk: the module, the version, the
+/// address to fetch it from and who required it.
+type Queue {
+    pub ref string target[];
+    pub ref string version[];
+    pub ref string git[];
+    pub ref string by[];
+    pub u32 count;
+}
+
+void Queue.add(string p, string version, string git, string by) {
+    if (!this.target.exists()) {
+        this.target = string.createArray(8);
+        this.version = string.createArray(8);
+        this.git = string.createArray(8);
+        this.by = string.createArray(8);
+    }
+    if (this.count == this.target.len) {
+        this.target.resize(this.target.len * 2);
+        this.version.resize(this.version.len * 2);
+        this.git.resize(this.git.len * 2);
+        this.by.resize(this.by.len * 2);
+    }
+    this.target[this.count] = strings.copy(p, 0, p.len);
+    this.version[this.count] = strings.copy(version, 0, version.len);
+    this.git[this.count] = strings.copy(git, 0, git.len);
+    this.by[this.count] = strings.copy(by, 0, by.len);
+    this.count++;
+}
+
+void Queue.destroy() {
+    if (this.target.exists()) {
+        for (u32 i : 0..this.count) {
+            if (this.target[i].exists()) this.target[i].destroy();
+            if (this.version[i].exists()) this.version[i].destroy();
+            if (this.git[i].exists()) this.git[i].destroy();
+            if (this.by[i].exists()) this.by[i].destroy();
+        }
+        this.target.destroyArray();
+    }
+    if (this.version.exists()) this.version.destroyArray();
+    if (this.git.exists()) this.git.destroyArray();
+    if (this.by.exists()) this.by.destroyArray();
+    this.count = 0;
+}
+
+/// The address to fetch each module from, when its requirement gives one.
+type AddrList {
+    pub ref string target[];
+    pub ref string addr[];
+    pub u32 count;
+}
+
+/// The address of `p`, or "" when none was given.
+string[] AddrList.get(string p) {
+    if (!this.target.exists()) return strings.copy("", 0, 0);
+    for (u32 i : 0..this.count) {
+        if (this.target[i].exists() && this.target[i].equals(p)) {
+            return strings.copy(this.addr[i], 0, this.addr[i].len);
+        }
+    }
+    return strings.copy("", 0, 0);
+}
+
+/// Whether `p` is in the list.
+bool AddrList.has(string p) {
+    if (!this.target.exists() || !p.exists()) return false;
+    for (u32 i : 0..this.count) {
+        if (this.target[i].exists() && this.target[i].equals(p)) return true;
+    }
+    return false;
+}
+
+void AddrList.putOnce(string p, string addr) {
+    if (!addr.exists() || addr.len == 0) return;
+    if (!this.target.exists()) {
+        this.target = string.createArray(4);
+        this.addr = string.createArray(4);
+    }
+    for (u32 i : 0..this.count) {
+        if (this.target[i].exists() && this.target[i].equals(p)) return;
+    }
+    if (this.count == this.target.len) {
+        this.target.resize(this.target.len * 2);
+        this.addr.resize(this.addr.len * 2);
+    }
+    this.target[this.count] = strings.copy(p, 0, p.len);
+    this.addr[this.count] = strings.copy(addr, 0, addr.len);
+    this.count++;
+}
+
+void AddrList.destroy() {
+    if (this.target.exists()) {
+        for (u32 i : 0..this.count) {
+            if (this.target[i].exists()) this.target[i].destroy();
+            if (this.addr[i].exists()) this.addr[i].destroy();
+        }
+        this.target.destroyArray();
+    }
+    if (this.addr.exists()) this.addr.destroyArray();
+    this.count = 0;
+}
+
+// ------------------------------------------------------- folders and files
+
+/// Makes `p` and the folders above it.
+pub Err makeDirs(string p, Diagnostics diag) {
+    if (!p.exists() || p.len == 0) return Err.none;
+    if (dirIsThere(p)) return Err.none;
+    string parent[] = path.dir(p);
+    bool same = parent.exists() && parent.equals(p);
+    Err pe = Err.none;
+    if (parent.exists() && parent.len > 0 && !same) pe = makeDirs(parent, diag);
+    parent.destroy();
+    if (pe.failed()) return pe;
+    if (dirIsThere(p)) return Err.none;
+    Err ce = os.makeDir(p);
+    if (ce.failed() && !dirIsThere(p)) {
+        string msg[] = $"cannot make the folder '{p}'";
+        return diag.fail(msg);
+    }
+    return Err.none;
+}
+
+/// Deletes `p`, and everything below it when it is a folder. Files that were
+/// made read-only are made writable first.
+pub Err removeTree(string p, Diagnostics diag) {
+    if (!dirIsThere(p)) {
+        if (fileIsThere(p)) {
+            Err e = os.remove(p);
+            if (e.failed()) {
+                string msg[] = $"cannot delete '{p}'";
+                return diag.fail(msg);
+            }
+        }
+        return Err.none;
+    }
+    _ = makeWritable(p);
+    (os.Dir d, Err oe) = os.openDir(p);
+    if (oe.ok()) {
+        ref string names[] = string.createArray(16);
+        u32 count = 0;
+        while (true) {
+            string name[512];
+            (bool more, Err ne) = d.next(name);
+            if (ne.failed() || !more) break;
+            if (count == names.len) names.resize(names.len * 2);
+            names[count] = strings.copy(name, 0, name.len);
+            count++;
+        }
+        d.destroy();
+        for (u32 i : 0..count) {
+            string full[] = path.join(p, names[i]);
+            Err re = removeTree(full, diag);
+            full.destroy();
+            names[i].destroy();
+            if (re.failed()) {
+                names.destroyArray();
+                return re;
+            }
+        }
+        names.destroyArray();
+    }
+    Err re = os.remove(p);
+    if (re.failed()) {
+        string msg[] = $"cannot delete the folder '{p}'";
+        return diag.fail(msg);
+    }
+    return Err.none;
+}
+
+/// Makes `p` and everything below it writable, with chmod. A system without
+/// chmod is left alone.
+Err makeWritable(string p) {
+    ref string args[] = string.createArray(3);
+    setArg(args, 0, "-R");
+    setArg(args, 1, "u+w");
+    setArg(args, 2, p);
+    (u32 status, Err e) = os.run("chmod", args);
+    freeArgs(args);
+    args.destroyArray();
+    if (e.failed() || status != 0) return Err.none;
+    return Err.none;
+}
+
+// ------------------------------------------------------------- running git
+
+/// Puts `text` at `at` of an argument list.
+void setArg(ref string a[], u32 at, string text) {
+    if (!a.exists() || at >= a.len) return;
+    if (a[at].exists()) a[at].destroy();
+    a[at] = strings.copy(text, 0, text.len);
+}
+
+/// Gives back an argument list.
+void freeArgs(ref string a[]) {
+    if (!a.exists()) return;
+    for (u32 i : 0..a.len) {
+        if (a[i].exists()) a[i].destroy();
+    }
+}
+
+/// What running git gave: its output, its error messages and its status.
+pub type GitRun {
+    pub string out[];
+    pub string err[];
+    pub u32 status;
+}
+
+pub void GitRun.destroy() {
+    if (this.out.exists()) this.out.destroy();
+    if (this.err.exists()) this.err.destroy();
+}
+
+/// A name for a new file or folder in `dir`, one that is not there yet.
+string[] tempName(string dir, string what, Diagnostics diag) {
+    (u32 secs, u32 millis) = os.now();
+    string out[] = $"{dir}/{what}-{secs}-{millis}";
+    return out;
+}
+
+/// Runs git with `args`, in `inDir` when it is not empty, and gives what it
+/// said. The output goes through files in the cache, as os.run gives none.
+(GitRun, Err) runGitAt(ref string args[], string inDir, string p, Diagnostics diag) {
+    GitRun none = GitRun.create();
+    string root[] = cacheRoot(diag);
+    Err de = makeDirs(root, diag);
+    if (de.failed()) {
+        root.destroy();
+        return (none, de);
+    }
+    string outFile[] = tempName(root, "git-out", diag);
+    string errFile[] = tempName(root, "git-err", diag);
+    (os.File out, Err oe) = os.open(outFile, os.Write + os.Create + os.Truncate);
+    (os.File errors, Err ee) = os.open(errFile, os.Write + os.Create + os.Truncate);
+    if (oe.failed() || ee.failed()) {
+        if (oe.ok()) out.destroy();
+        if (ee.ok()) errors.destroy();
+        string msg[] = $"cannot write in '{root}'";
+        outFile.destroy();
+        errFile.destroy();
+        root.destroy();
+        return (none, diag.fail(msg));
+    }
+    string save[1024];
+    bool moved = false;
+    if (inDir.exists() && inDir.len > 0) {
+        Err se = os.currentDir(save);
+        if (se.ok()) {
+            Err ce = os.changeDir(inDir);
+            moved = ce.ok();
+        }
+    }
+    (u32 status, Err re) = os.runWith("git", args, os.std(os.StdIn), out, errors);
+    if (moved) {
+        Err back = os.changeDir(save);
+        if (back.failed()) {
+            string msg[] = $"cannot go back to '{save}'";
+            _ = diag.fail(msg);
+        }
+    }
+    out.destroy();
+    errors.destroy();
+    if (re.failed()) {
+        outFile.destroy();
+        errFile.destroy();
+        root.destroy();
+        string msg[] = "fetching modules needs git, which was not found; install git and try again";
+        return (none, diag.fail(msg));
+    }
+    (string text[], Err te) = io.readText(outFile);
+    (string errs[], Err xe) = io.readText(errFile);
+    _ = os.remove(outFile);
+    _ = os.remove(errFile);
+    outFile.destroy();
+    errFile.destroy();
+    root.destroy();
+    if (te.failed() || !text.exists()) {
+        if (text.exists()) text.destroy();
+        string msg[] = $"module {p}: cannot read what git said";
+        if (errs.exists()) errs.destroy();
+        return (none, diag.fail(msg));
+    }
+    if (xe.failed() || !errs.exists()) {
+        if (errs.exists()) errs.destroy();
+        errs = strings.copy("", 0, 0);
+    }
+    strings.trim(text);
+    strings.trim(errs);
+    GitRun run = GitRun.create();
+    run.out = text;
+    run.err = errs;
+    run.status = status;
+    return (run, Err.none);
+}
+
+/// Runs git with `args` here.
+(GitRun, Err) runGit(ref string args[], string p, Diagnostics diag) {
+    string here[] = strings.copy("", 0, 0);
+    (GitRun run, Err e) = runGitAt(args, here, p, diag);
+    here.destroy();
+    return (run, e);
+}
+
+// ---------------------------------------------------------------- fetching
+
+/// Fetches `version` of `p` with git into a new folder in the cache, without
+/// its `.git`, and gives that folder. It is the caller's to rename or delete.
+(string[], Err) fetchWithGit(string p, string version, string git, Diagnostics diag) {
+    string none[] = strings.copy("", 0, 0);
+    string root[] = cacheRoot(diag);
+    defer root.destroy();
+    Err de = makeDirs(root, diag);
+    if (de.failed()) return (none, de);
+    string url[] = strings.copy("", 0, 0);
+    if (git.exists() && git.len > 0) {
+        string made[] = strings.copy(git, 0, git.len);
+        url.destroy();
+        url = made;
+    } else {
+        string made[] = $"https://{p}";
+        url.destroy();
+        url = made;
+    }
+    defer url.destroy();
+    string tmp[] = tempName(root, "fetch", diag);
+    ref string full[] = string.createArray(10);
+    setArg(full, 0, "-c");
+    setArg(full, 1, "advice.detachedHead=false");
+    setArg(full, 2, "clone");
+    setArg(full, 3, "--quiet");
+    setArg(full, 4, "--depth");
+    setArg(full, 5, "1");
+    setArg(full, 6, "--branch");
+    setArg(full, 7, version);
+    setArg(full, 8, url);
+    setArg(full, 9, tmp);
+    (GitRun run, Err re) = runGit(full, p, diag);
+    freeArgs(full);
+    full.destroyArray();
+    if (re.failed()) {
+        tmp.destroy();
+        return (none, re);
+    }
+    defer run.destroy();
+    if (run.status != 0) {
+        _ = removeTree(tmp, diag);
+        string said[] = $"could not fetch module {p} {version} from {url}: {run.err}";
+        tmp.destroy();
+        return (none, diag.fail(said));
+    }
+    string dotGit[] = path.join(tmp, ".git");
+    Err ge = removeTree(dotGit, diag);
+    dotGit.destroy();
+    if (ge.failed()) {
+        _ = removeTree(tmp, diag);
+        tmp.destroy();
+        return (none, ge);
+    }
+    return (tmp, Err.none);
+}
+
+/// `YYYYMMDDHHMMSS` for a time in seconds since 1970, in UTC.
+string[] formatStamp(u32 secs) {
+    u32 days = secs / 86400;
+    u32 rest = secs % 86400;
+    u32 hour = rest / 3600;
+    u32 minute = rest % 3600 / 60;
+    u32 second = rest % 60;
+    s64 z = s64(days) + 719468;
+    s64 era = z / 146097;
+    if (z < 0 && z % 146097 != 0) era = era - 1;
+    u32 doe = u32(z - era * 146097);
+    u32 yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    s64 year = s64(yoe) + era * 400;
+    u32 doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    u32 mp = (5 * doy + 2) / 153;
+    u32 day = doy - (153 * mp + 2) / 5 + 1;
+    u32 month = mp + 3;
+    if (mp >= 10) month = mp - 9;
+    if (month <= 2) year = year + 1;
+    strings.Builder to;
+    defer to.destroy();
+    putPadded(to, u32(year), 4);
+    putPadded(to, month, 2);
+    putPadded(to, day, 2);
+    putPadded(to, hour, 2);
+    putPadded(to, minute, 2);
+    putPadded(to, second, 2);
+    return to.take();
+}
+
+/// Writes `v` with `width` digits, with 0 in front.
+void putPadded(strings.Builder to, u32 v, u32 width) {
+    u32 unit = 1;
+    u32 made = 1;
+    while (made < width) {
+        unit = unit * 10;
+        made++;
+    }
+    while (unit > 0) {
+        u8 digit = u8(v / unit % 10);
+        to.putByte('0' + digit);
+        unit = unit / 10;
+    }
+}
+
+/// The highest version in a text of tags, one on each line; "" when there is
+/// none.
+string[] highestVersion(string tags, Diagnostics diag) {
+    string best[] = strings.copy("", 0, 0);
+    u32 from = 0;
+    u32 i = 0;
+    while (i <= tags.len) {
+        if (i == tags.len || tags[i] == '\n') {
+            string one[] = strings.copy(tags, from, i);
+            strings.trim(one);
+            if (isVersion(one)) {
+                if (best.len == 0 || compareVersions(one, best) > 0) {
+                    best.destroy();
+                    best = one;
+                    one = strings.copy("", 0, 0);
+                }
+            }
+            one.destroy();
+            from = i + 1;
+        }
+        i++;
+    }
+    return best;
+}
+
+/// Fetches `commit` of `p` into a new folder in the cache, without `.git`, and
+/// gives that folder and the version it is given as Go does: the latest tag
+/// before it with its patch number raised by one, then `-0.` (or `.0.`), the
+/// commit's time in UTC and the first 12 characters of its hash. With no tag
+/// before it, v0.0.0-<time>-<hash>; a commit that is tagged gets its highest
+/// tag.
+(string[], string[], Err) fetchCommit(string p, string commit, string git, Diagnostics diag) {
+    string noDir[] = strings.copy("", 0, 0);
+    string noVersion[] = strings.copy("", 0, 0);
+    string root[] = cacheRoot(diag);
+    defer root.destroy();
+    Err de = makeDirs(root, diag);
+    if (de.failed()) return (noDir, noVersion, de);
+    string url[] = strings.copy("", 0, 0);
+    if (git.exists() && git.len > 0) {
+        string made[] = strings.copy(git, 0, git.len);
+        url.destroy();
+        url = made;
+    } else {
+        string made[] = $"https://{p}";
+        url.destroy();
+        url = made;
+    }
+    defer url.destroy();
+    string tmp[] = tempName(root, "fetch", diag);
+    ref string clone[] = string.createArray(4);
+    setArg(clone, 0, "clone");
+    setArg(clone, 1, "--quiet");
+    setArg(clone, 2, url);
+    setArg(clone, 3, tmp);
+    (GitRun cr, Err ce) = runGit(clone, p, diag);
+    freeArgs(clone);
+    clone.destroyArray();
+    if (ce.failed()) {
+        tmp.destroy();
+        return (noDir, noVersion, ce);
+    }
+    if (cr.status != 0) {
+        string said[] = $"{cr.err}";
+        cr.destroy();
+        _ = removeTree(tmp, diag);
+        tmp.destroy();
+        strings.Builder to;
+        defer to.destroy();
+        to.put("could not fetch module ");
+        to.put(p);
+        to.put(" from ");
+        to.put(url);
+        to.put(": ");
+        to.put(said);
+        said.destroy();
+        string msg[] = to.take();
+        return (noDir, noVersion, diag.fail(msg));
+    }
+    cr.destroy();
+    ref string checkout[] = string.createArray(5);
+    setArg(checkout, 0, "-c");
+    setArg(checkout, 1, "advice.detachedHead=false");
+    setArg(checkout, 2, "checkout");
+    setArg(checkout, 3, "--quiet");
+    setArg(checkout, 4, commit);
+    (GitRun co, Err coe) = runGitAt(checkout, tmp, p, diag);
+    freeArgs(checkout);
+    checkout.destroyArray();
+    if (coe.failed()) {
+        _ = removeTree(tmp, diag);
+        tmp.destroy();
+        return (noDir, noVersion, coe);
+    }
+    if (co.status != 0) {
+        co.destroy();
+        _ = removeTree(tmp, diag);
+        tmp.destroy();
+        strings.Builder to;
+        defer to.destroy();
+        to.put("module ");
+        to.put(p);
+        to.put(" has no commit ");
+        to.put(commit);
+        to.put(" in ");
+        to.put(url);
+        string msg[] = to.take();
+        return (noDir, noVersion, diag.fail(msg));
+    }
+    co.destroy();
+    ref string rev[] = string.createArray(2);
+    setArg(rev, 0, "rev-parse");
+    setArg(rev, 1, "HEAD");
+    (GitRun head, Err he) = runGitAt(rev, tmp, p, diag);
+    freeArgs(rev);
+    rev.destroyArray();
+    if (he.failed()) {
+        _ = removeTree(tmp, diag);
+        tmp.destroy();
+        return (noDir, noVersion, he);
+    }
+    string hash[] = $"{head.out}";
+    head.destroy();
+    if (hash.len < 12) {
+        hash.destroy();
+        _ = removeTree(tmp, diag);
+        tmp.destroy();
+        strings.Builder to;
+        defer to.destroy();
+        to.put("module ");
+        to.put(p);
+        to.put(" commit ");
+        to.put(commit);
+        to.put(": git gave no hash for it");
+        string msg[] = to.take();
+        return (noDir, noVersion, diag.fail(msg));
+    }
+    ref string atTags[] = string.createArray(3);
+    setArg(atTags, 0, "tag");
+    setArg(atTags, 1, "--points-at");
+    setArg(atTags, 2, "HEAD");
+    (GitRun atRun, Err ae) = runGitAt(atTags, tmp, p, diag);
+    freeArgs(atTags);
+    atTags.destroyArray();
+    string version[] = strings.copy("", 0, 0);
+    if (ae.ok()) {
+        string found[] = highestVersion(atRun.out, diag);
+        atRun.destroy();
+        version.destroy();
+        version = found;
+    } else {
+        _ = removeTree(tmp, diag);
+        hash.destroy();
+        tmp.destroy();
+        return (noDir, noVersion, ae);
+    }
+    if (version.len == 0) {
+        ref string when2[] = string.createArray(4);
+        setArg(when2, 0, "show");
+        setArg(when2, 1, "-s");
+        setArg(when2, 2, "--format=%ct");
+        setArg(when2, 3, "HEAD");
+        (GitRun timeRun, Err te) = runGitAt(when2, tmp, p, diag);
+        freeArgs(when2);
+        when2.destroyArray();
+        if (te.failed()) {
+            _ = removeTree(tmp, diag);
+            hash.destroy();
+            version.destroy();
+            tmp.destroy();
+            return (noDir, noVersion, te);
+        }
+        (u32 secs, Err se) = strings.toU32(timeRun.out);
+        timeRun.destroy();
+        if (se.failed()) {
+            _ = removeTree(tmp, diag);
+            hash.destroy();
+            version.destroy();
+            tmp.destroy();
+            strings.Builder to;
+            defer to.destroy();
+            to.put("module ");
+            to.put(p);
+            to.put(" commit ");
+            to.put(commit);
+            to.put(": git gave no time for it");
+            string msg[] = to.take();
+            return (noDir, noVersion, diag.fail(msg));
+        }
+        string stamp[] = formatStamp(secs);
+        string short[] = strings.copy(hash, 0, 12);
+        ref string merged[] = string.createArray(3);
+        setArg(merged, 0, "tag");
+        setArg(merged, 1, "--merged");
+        setArg(merged, 2, "HEAD");
+        (GitRun mergedRun, Err me) = runGitAt(merged, tmp, p, diag);
+        freeArgs(merged);
+        merged.destroyArray();
+        string base[] = strings.copy("", 0, 0);
+        if (me.ok()) {
+            string found[] = highestVersion(mergedRun.out, diag);
+            mergedRun.destroy();
+            base.destroy();
+            base = found;
+        }
+        strings.Builder to;
+        defer to.destroy();
+        if (base.len == 0) {
+            to.put("v0.0.0-");
+            to.put(stamp);
+            to.put("-");
+            to.put(short);
+        } else {
+            bool hasPre = false;
+            for (u32 k : 0..base.len) {
+                if (base[k] == '-') hasPre = true;
+            }
+            if (hasPre) {
+                to.put(base);
+                to.put(".0.");
+            } else {
+                (u32 mi, u32 mn, u32 pa, bool ok) = versionNumbers(base);
+                to.put("v");
+                to.put(mi);
+                to.put(".");
+                to.put(mn);
+                to.put(".");
+                to.put(pa + 1);
+                to.put("-0.");
+            }
+            to.put(stamp);
+            to.put("-");
+            to.put(short);
+        }
+        string made[] = to.take();
+        version.destroy();
+        version = made;
+        stamp.destroy();
+        short.destroy();
+        base.destroy();
+    }
+    hash.destroy();
+    string dotGit[] = path.join(tmp, ".git");
+    Err ge = removeTree(dotGit, diag);
+    dotGit.destroy();
+    if (ge.failed()) {
+        _ = removeTree(tmp, diag);
+        version.destroy();
+        tmp.destroy();
+        return (noDir, noVersion, ge);
+    }
+    return (tmp, version, Err.none);
+}
+
+/// The three numbers of a version that is one, and whether it is one.
+(u32, u32, u32, bool) versionNumbers(string text) {
+    if (!isVersion(text)) return (0, 0, 0, false);
+    (u32 at, u32 major, bool ok) = readNumber(text, 1);
+    if (!ok) return (0, 0, 0, false);
+    (at, u32 minor, ok) = readNumber(text, at + 1);
+    if (!ok) return (0, 0, 0, false);
+    (at, u32 patch, ok) = readNumber(text, at + 1);
+    if (!ok) return (0, 0, 0, false);
+    return (major, minor, patch, true);
+}
+
+/// What to tell someone whose modules are not there.
+pub string[] commandHint(string mode) {
+    if (mode.equals("--fetch")) {
+        string out[] = $"run 'action {mode}' (in Particle: make deps)";
+        return out;
+    }
+    string out[] = $"run 'action {mode}' (in Particle: make vendor)";
+    return out;
+}
+
+/// The folder of `p` at `version`, fetching it when `withFetch` says so: ""
+/// when it is not there. A fetched version is checked against action.sum, and
+/// its checksum is recorded in `newSums`.
+(string[], Err) moduleDir(string p, string version, string git, bool withFetch,
+                          SumList sums, SumList newSums, KeyList said, Diagnostics diag) {
+    string none[] = strings.copy("", 0, 0);
+    string dir[] = cacheDir(p, version, diag);
+    string key[] = sumKey(p, version);
+    defer key.destroy();
+    if (dirIsThere(dir)) {
+        if (withFetch) {
+            (string got[], Err he) = dirHash(dir, diag);
+            if (he.failed()) {
+                dir.destroy();
+                return (none, he);
+            }
+            defer got.destroy();
+            string want[] = sums.get(key);
+            defer want.destroy();
+            if (want.len > 0 && !want.equals(got)) {
+                string msg[] = $"module {p} {version} in the cache ({dir}) does not match action.sum: it has {got}, action.sum has {want}";
+                dir.destroy();
+                return (none, diag.fail(msg));
+            }
+            newSums.put(key, got);
+        }
+        return (dir, Err.none);
+    }
+    if (!withFetch) {
+        dir.destroy();
+        return (none, Err.none);
+    }
+    (string tmp[], Err fe) = fetchWithGit(p, version, git, diag);
+    if (fe.failed()) {
+        dir.destroy();
+        return (none, fe);
+    }
+    (ModuleFile mf, bool named, Err me) = readModuleFile(tmp, diag);
+    if (me.failed()) {
+        tmp.destroy();
+        dir.destroy();
+        return (none, me);
+    }
+    bool right = named && mf.name.exists() && mf.name.equals(p);
+    string other[] = strings.copy("", 0, 0);
+    if (named && mf.name.exists()) {
+        string made[] = $", not '{mf.name}'";
+        other.destroy();
+        other = made;
+    }
+    if (mf.root.exists()) mf.destroy();
+    if (!right) {
+        _ = removeTree(tmp, diag);
+        tmp.destroy();
+        dir.destroy();
+        string msg[] = $"module {p} {version}: its action.json must name the module '{p}'{other}";
+        other.destroy();
+        return (none, diag.fail(msg));
+    }
+    other.destroy();
+    (string got[], Err he) = dirHash(tmp, diag);
+    if (he.failed()) {
+        _ = removeTree(tmp, diag);
+        tmp.destroy();
+        dir.destroy();
+        return (none, he);
+    }
+    string want[] = sums.get(key);
+    if (want.len > 0 && !want.equals(got)) {
+        _ = removeTree(tmp, diag);
+        tmp.destroy();
+        dir.destroy();
+        string msg[] = $"module {p} {version} does not match action.sum: the fetched copy has {got}, action.sum has {want}. The tag may have been moved; check with the module's author before changing action.sum";
+        want.destroy();
+        got.destroy();
+        return (none, diag.fail(msg));
+    }
+    want.destroy();
+    newSums.put(key, got);
+    got.destroy();
+    string folder[] = path.dir(dir);
+    Err de = makeDirs(folder, diag);
+    folder.destroy();
+    if (de.failed()) {
+        _ = removeTree(tmp, diag);
+        tmp.destroy();
+        dir.destroy();
+        return (none, de);
+    }
+    Err re = os.rename(tmp, dir);
+    if (re.failed()) {
+        _ = removeTree(tmp, diag);
+        tmp.destroy();
+        string msg[] = $"cannot move the fetched module into '{dir}'";
+        dir.destroy();
+        return (none, diag.fail(msg));
+    }
+    tmp.destroy();
+    strings.Builder line;
+    defer line.destroy();
+    line.put("fetched ");
+    line.put(p);
+    line.put(" ");
+    line.put(version);
+    string saidLine[] = line.take();
+    said.add(saidLine);
+    saidLine.destroy();
+    return (dir, Err.none);
+}
+
+/// The version recorded for `commit` of `p`, and "" when it is not recorded.
+/// With `withFetch` a commit that is not recorded is fetched, given a version
+/// the way Go does, and recorded in `newSums`.
+string[] commitVersion(string p, string commit, string git, bool withFetch,
+                       SumList sums, SumList newSums, KeyList said, Diagnostics diag) {
+    string key[] = $"commit:{commit}";
+    string full[] = $"{p} {key}";
+    key.destroy();
+    defer full.destroy();
+    string known[] = sums.get(full);
+    if (known.len > 0) {
+        string dir[] = cacheDir(p, known, diag);
+        bool there = dirIsThere(dir);
+        dir.destroy();
+        if (there || !withFetch) {
+            if (there) newSums.put(full, known);
+            return known;
+        }
+    }
+    known.destroy();
+    if (!withFetch) return strings.copy("", 0, 0);
+    (string tmp[], string version[], Err fe) = fetchCommit(p, commit, git, diag);
+    if (fe.failed()) return strings.copy("", 0, 0);
+    string dir[] = cacheDir(p, version, diag);
+    if (dirIsThere(dir)) {
+        _ = removeTree(tmp, diag);
+    } else {
+        (ModuleFile mf, bool named, Err me) = readModuleFile(tmp, diag);
+        if (me.failed()) {
+            _ = removeTree(tmp, diag);
+            tmp.destroy();
+            version.destroy();
+            dir.destroy();
+            return strings.copy("", 0, 0);
+        }
+        bool right = named && mf.name.exists() && mf.name.equals(p);
+        if (mf.root.exists()) mf.destroy();
+        if (!right) {
+            _ = removeTree(tmp, diag);
+            tmp.destroy();
+            version.destroy();
+            dir.destroy();
+            return strings.copy("", 0, 0);
+        }
+        string folder[] = path.dir(dir);
+        Err de = makeDirs(folder, diag);
+        folder.destroy();
+        if (de.failed()) {
+            _ = removeTree(tmp, diag);
+            tmp.destroy();
+            version.destroy();
+            dir.destroy();
+            return strings.copy("", 0, 0);
+        }
+        Err re = os.rename(tmp, dir);
+        if (re.failed()) {
+            _ = removeTree(tmp, diag);
+            tmp.destroy();
+            version.destroy();
+            dir.destroy();
+            return strings.copy("", 0, 0);
+        }
+        strings.Builder line;
+        defer line.destroy();
+        line.put("fetched ");
+        line.put(p);
+        line.put(" commit ");
+        line.put(commit);
+        line.put(" as ");
+        line.put(version);
+        string saidLine[] = line.take();
+        said.add(saidLine);
+        saidLine.destroy();
+    }
+    tmp.destroy();
+    dir.destroy();
+    newSums.put(full, version);
+    return version;
+}
+
+// ------------------------------------------------------- walking requires
+
+/// What a build uses: the modules besides the main one, and whether they came
+/// from vendor/.
+pub type BuildList {
+    pub SelectedList modules;
+    pub bool vendored;
+}
+
+pub void BuildList.destroy() {
+    this.modules.destroy();
+    this.vendored = false;
+}
+
+/// The module that provides the package `ipath`, or -1.
+pub s32 BuildList.moduleOf(string ipath) {
+    s32 best = -1;
+    u32 bestLen = 0;
+    for (u32 i : 0..this.modules.count) {
+        if (!this.modules.items[i].target.exists()) continue;
+        string head[] = $"{this.modules.items[i].target}/";
+        bool is = this.modules.items[i].target.equals(ipath);
+        if (!is) is = strings.startsWith(ipath, head);
+        head.destroy();
+        if (!is) continue;
+        u32 len = this.modules.items[i].target.len;
+        if (best < 0 || len > bestLen) {
+            best = s32(i);
+            bestLen = len;
+        }
+    }
+    return best;
+}
+
+/// The major number of a version that is one, and 0 otherwise.
+u32 majorOf(string v) {
+    u32 at = 0;
+    if (v.len > 0 && (v[0] == 'v' || v[0] == 'V')) at = 1;
+    u32 n = 0;
+    while (at < v.len && v[at] >= '0' && v[at] <= '9') {
+        n = n * 10 + u32(v[at] - '0');
+        at++;
+    }
+    return n;
+}
+
+/// Walks the requirement graph of `main`: `selected` gets the modules of the
+/// build, `newSums` what action.sum should hold, and `said` the lines to print
+/// for what was fetched. With `withFetch` what is missing is fetched.
+pub Err walkRequirements(ModuleFile main, bool withFetch, SelectedList selected,
+                         SumList sums, SumList newSums, KeyList said, Diagnostics diag) {
+    AddrList replaced = AddrList.create();
+    defer replaced.destroy();
+    NeedList needs = NeedList.create();
+    defer needs.destroy();
+    Queue queue = Queue.create();
+    defer queue.destroy();
+    AddrList gits = AddrList.create();
+    defer gits.destroy();
+    KeyList seen = KeyList.create();
+    defer seen.destroy();
+
+    Err ae = addRequires(main, true, main, withFetch, replaced, queue, gits, sums, newSums, said, diag);
+    if (ae.failed()) return ae;
+
+    u32 at = 0;
+    while (at < queue.count) {
+        Err se = stepQueue(queue, at, main, withFetch, replaced, needs, seen, gits, sums, newSums,
+                           said, diag);
+        if (se.failed()) return se;
+        at++;
+    }
+
+    for (u32 i : 0..replaced.count) {
+        string p[] = $"{replaced.target[i]}";
+        defer p.destroy();
+        string d[] = $"{replaced.addr[i]}";
+        defer d.destroy();
+        selected.add(p, "", d);
+    }
+
+    KeyList done = KeyList.create();
+    defer done.destroy();
+    u32 i = 0;
+    while (i < needs.count) {
+        string p[] = $"{needs.items[i].target}";
+        defer p.destroy();
+        i++;
+        if (replaced.has(p) || done.has(p)) continue;
+        done.add(p);
+        Err be = selectBest(p, needs, withFetch, gits, sums, newSums, said, selected, diag);
+        if (be.failed()) return be;
+    }
+    return Err.none;
+}
+
+/// One module of the queue: what is needed of it is added to `needs`, and its
+/// own requirements go on the queue.
+Err stepQueue(Queue queue, u32 at, ModuleFile main, bool withFetch, AddrList replaced,
+              NeedList needs, KeyList seen, AddrList gits, SumList sums, SumList newSums,
+              KeyList said, Diagnostics diag) {
+    string modPath[] = $"{queue.target[at]}";
+    defer modPath.destroy();
+    string version[] = $"{queue.version[at]}";
+    defer version.destroy();
+    string git[] = $"{queue.git[at]}";
+    defer git.destroy();
+    string by[] = $"{queue.by[at]}";
+    defer by.destroy();
+    needs.add(modPath, version, by);
+    string pair[] = $"{modPath} {version}";
+    defer pair.destroy();
+    if (replaced.has(modPath)) return Err.none;
+    if (seen.has(pair)) return Err.none;
+    seen.add(pair);
+    string addr[] = gits.get(modPath);
+    defer addr.destroy();
+    (string dir[], Err de) = moduleDir(modPath, version, addr, withFetch, sums, newSums, said, diag);
+    if (de.failed()) return de;
+    defer dir.destroy();
+    if (dir.len == 0) {
+        string hint[] = commandHint("--fetch");
+        string msg[] = $"module {modPath} {version} is not fetched; {hint}";
+        return diag.fail(msg);
+    }
+    (ModuleFile mf, bool named, Err re) = readModuleFile(dir, diag);
+    if (re.failed()) return re;
+    bool right = named && mf.name.exists() && mf.name.equals(modPath);
+    string other[] = strings.copy("", 0, 0);
+    defer other.destroy();
+    if (named && mf.name.exists()) {
+        string made[] = $", not '{mf.name}'";
+        other.destroy();
+        other = made;
+    }
+    if (!right) {
+        if (mf.root.exists()) mf.destroy();
+        string msg[] = $"module {modPath} {version}: its action.json must name the module '{modPath}'{other}";
+        return diag.fail(msg);
+    }
+    Err ae = addRequires(mf, false, main, withFetch, replaced, queue, gits, sums, newSums, said, diag);
+    if (mf.root.exists()) mf.destroy();
+    return ae;
+}
+
+/// The best version each path is required at, and the folder it is used from.
+Err selectBest(string p, NeedList needs, bool withFetch, AddrList gits, SumList sums,
+               SumList newSums, KeyList said, SelectedList selected, Diagnostics diag) {
+    KeyList lines = KeyList.create();
+    defer lines.destroy();
+    string best[] = strings.copy("", 0, 0);
+    defer best.destroy();
+    u32 major = 0;
+    bool have = false;
+    bool many = false;
+    for (u32 i : 0..needs.count) {
+        if (!needs.items[i].target.exists() || !needs.items[i].target.equals(p)) continue;
+        string v[] = $"{needs.items[i].version}";
+        defer v.destroy();
+        (u32 mj, u32 mn, u32 pa, bool ok) = versionNumbers(v);
+        if (!ok) continue;
+        string line[] = $"{needs.items[i].by} needs {v}";
+        if (!lines.has(line)) lines.add(line);
+        line.destroy();
+        if (!have) {
+            major = mj;
+            have = true;
+        } else if (mj != major) {
+            many = true;
+        }
+        if (best.len == 0 || compareVersions(v, best) > 0) {
+            best.destroy();
+            best = v;
+            v = strings.copy("", 0, 0);
+        }
+    }
+    if (many) {
+        strings.Builder who;
+        defer who.destroy();
+        for (u32 i : 0..lines.count) {
+            if (i > 0) who.put(", ");
+            if (lines.items[i].exists()) who.put(lines.items[i]);
+        }
+        string joined[] = who.take();
+        string msg[] = $"module {p}: a build can use only one major version of a module, but {joined}";
+        return diag.fail(msg);
+    }
+    if (!have) return Err.none;
+    string addr[] = gits.get(p);
+    defer addr.destroy();
+    (string dir[], Err de) = moduleDir(p, best, addr, withFetch, sums, newSums, said, diag);
+    if (de.failed()) return de;
+    defer dir.destroy();
+    if (dir.len == 0) {
+        string hint[] = commandHint("--fetch");
+        string msg[] = $"module {p} {best} is not fetched; {hint}";
+        return diag.fail(msg);
+    }
+    selected.add(p, best, dir);
+    return Err.none;
+}
+
+/// Adds what `m` requires to the queue. A `path` requirement is used only in
+/// the main module, `isMain` says whether `m` is it.
+Err addRequires(ModuleFile m, bool isMain, ModuleFile main, bool withFetch, AddrList replaced,
+                Queue queue, AddrList gits, SumList sums, SumList newSums, KeyList said,
+                Diagnostics diag) {
+    u32 i = 0;
+    while (i < m.requires.count) {
+        Err re = addRequirement(m, isMain, main, i, withFetch, replaced, queue, gits, sums,
+                                newSums, said, diag);
+        if (re.failed()) return re;
+        i++;
+    }
+    return Err.none;
+}
+
+/// One requirement of `m`, at `index`.
+Err addRequirement(ModuleFile m, bool isMain, ModuleFile main, u32 index, bool withFetch,
+                   AddrList replaced, Queue queue, AddrList gits, SumList sums, SumList newSums,
+                   KeyList said, Diagnostics diag) {
+    string rPath[] = $"{m.requires.items[index].target}";
+    defer rPath.destroy();
+    if (rPath.len == 0) return Err.none;
+    if (main.name.exists() && rPath.equals(main.name)) return Err.none;
+    string local[] = $"{m.requires.items[index].localPath}";
+    defer local.destroy();
+    if (local.len > 0 && isMain) {
+        if (replaced.has(rPath)) return Err.none;
+        string dir[] = strings.copy(local, 0, local.len);
+        defer dir.destroy();
+        if (!path.isAbsolute(dir)) {
+            string joined[] = path.join(m.root, local);
+            dir.destroy();
+            dir = joined;
+        }
+        if (!dirIsThere(dir)) {
+            string msg[] = $"requirement '{rPath}': the folder '{local}' does not exist";
+            return diag.fail(msg);
+        }
+        (ModuleFile mf, bool named, Err me) = readModuleFile(dir, diag);
+        if (me.failed()) return me;
+        bool right = named && mf.name.exists() && mf.name.equals(rPath);
+        string other[] = strings.copy("", 0, 0);
+        defer other.destroy();
+        if (named && mf.name.exists()) {
+            string made[] = $", not '{mf.name}'";
+            other.destroy();
+            other = made;
+        }
+        if (!right) {
+            if (mf.root.exists()) mf.destroy();
+            string msg[] = $"requirement '{rPath}': '{local}' must have an action.json that names the module '{rPath}'{other}";
+            return diag.fail(msg);
+        }
+        replaced.putOnce(rPath, dir);
+        Err ae = addRequires(mf, false, main, withFetch, replaced, queue, gits, sums, newSums,
+                             said, diag);
+        if (mf.root.exists()) mf.destroy();
+        return ae;
+    }
+    string rGit[] = $"{m.requires.items[index].git}";
+    defer rGit.destroy();
+    if (rGit.len > 0) gits.putOnce(rPath, rGit);
+    string rCommit[] = $"{m.requires.items[index].commit}";
+    defer rCommit.destroy();
+    string version[] = strings.copy("", 0, 0);
+    defer version.destroy();
+    if (rCommit.len > 0) {
+        string addr[] = gits.get(rPath);
+        defer addr.destroy();
+        version.destroy();
+        version = commitVersion(rPath, rCommit, addr, withFetch, sums, newSums, said, diag);
+        if (version.len == 0) {
+            string hint[] = commandHint("--fetch");
+            string msg[] = $"module {rPath} commit {rCommit} is not fetched; {hint}";
+            return diag.fail(msg);
+        }
+    } else {
+        version.destroy();
+        string rv[] = $"{m.requires.items[index].version}";
+        version = rv;
+    }
+    if (version.len == 0) return Err.none;
+    string by[] = strings.copy("", 0, 0);
+    defer by.destroy();
+    if (isMain) {
+        by.destroy();
+        by = strings.copy("the main module", 0, 15);
+    } else {
+        by.destroy();
+        by = strings.copy(m.name, 0, m.name.len);
+    }
+    string addr[] = gits.get(rPath);
+    defer addr.destroy();
+    queue.add(rPath, version, addr, by);
+    return Err.none;
+}
+
+/// The build list of `main`: from vendor/ when it is there, otherwise from the
+/// cache, with every cached version checked against action.sum.
+pub (BuildList, Err) buildList(ModuleFile main, Diagnostics diag) {
+    BuildList list = BuildList.create();
+    string vendor[] = $"{main.root}/vendor";
+    bool present = false;
+    if (vendor.exists()) present = dirIsThere(vendor);
+    if (vendor.exists()) vendor.destroy();
+    if (present) {
+        Err ve = vendoredList(main, list, diag);
+        if (ve.failed()) {
+            list.destroy();
+            BuildList none = BuildList.create();
+            return (none, ve);
+        }
+        return (list, Err.none);
+    }
+    string sumFile[] = $"{main.root}/action.sum";
+    (SumList sums, Err se) = readSums(sumFile);
+    sumFile.destroy();
+    if (se.failed()) {
+        list.destroy();
+        BuildList none = BuildList.create();
+        return (none, se);
+    }
+    defer sums.destroy();
+    SumList newSums = SumList.create();
+    defer newSums.destroy();
+    KeyList said = KeyList.create();
+    defer said.destroy();
+    Err we = walkRequirements(main, false, list.modules, sums, newSums, said, diag);
+    if (we.failed()) {
+        list.destroy();
+        BuildList none = BuildList.create();
+        return (none, we);
+    }
+    for (u32 i : 0..list.modules.count) {
+        if (!list.modules.items[i].version.exists()) continue;
+        if (list.modules.items[i].version.len == 0) continue;
+        string p[] = $"{list.modules.items[i].target}";
+        defer p.destroy();
+        string v[] = $"{list.modules.items[i].version}";
+        defer v.destroy();
+        string d[] = $"{list.modules.items[i].dir}";
+        defer d.destroy();
+        string key[] = sumKey(p, v);
+        defer key.destroy();
+        string want[] = sums.get(key);
+        defer want.destroy();
+        if (want.len == 0) {
+            string hint[] = commandHint("--fetch");
+            string msg[] = $"module {p} {v} has no checksum in action.sum; {hint}";
+            list.destroy();
+            BuildList none = BuildList.create();
+            return (none, diag.fail(msg));
+        }
+        (string got[], Err he) = dirHash(d, diag);
+        if (he.failed()) {
+            list.destroy();
+            BuildList none = BuildList.create();
+            return (none, he);
+        }
+        defer got.destroy();
+        if (!got.equals(want)) {
+            string msg[] = $"module {p} {v} in the cache ({d}) does not match action.sum: it has {got}, action.sum has {want}. The cache was changed, or the version was fetched again after its tag moved; check before trusting it";
+            list.destroy();
+            BuildList none = BuildList.create();
+            return (none, diag.fail(msg));
+        }
+    }
+    return (list, Err.none);
+}
+
+/// The two words of a line, when it has exactly two.
+(string[], string[], bool) twoWords(string line) {
+    u32 len = line.len;
+    u32 aFrom = 0;
+    while (aFrom < len && spaceAt(line, aFrom)) aFrom++;
+    u32 aTo = aFrom;
+    while (aTo < len && !spaceAt(line, aTo)) aTo++;
+    u32 bFrom = aTo;
+    while (bFrom < len && spaceAt(line, bFrom)) bFrom++;
+    u32 bTo = bFrom;
+    while (bTo < len && !spaceAt(line, bTo)) bTo++;
+    u32 after = bTo;
+    while (after < len && spaceAt(line, after)) after++;
+    bool ok = aTo > aFrom && bTo > bFrom && after == len;
+    string a[] = strings.copy(line, aFrom, aTo);
+    string b[] = strings.copy(line, bFrom, bTo);
+    return (a, b, ok);
+}
+
+bool spaceAt(string line, u32 at) {
+    if (line[at] == ' ') return true;
+    if (line[at] == '\t') return true;
+    if (line[at] == '\r') return true;
+    return false;
+}
+
+/// The modules listed in vendor/modules.txt (`path version`, or `path local`),
+/// checked against the main module's requirements.
+Err vendoredList(ModuleFile main, BuildList list, Diagnostics diag) {
+    string vendor[] = $"{main.root}/vendor";
+    defer vendor.destroy();
+    string txt[] = path.join(vendor, "modules.txt");
+    defer txt.destroy();
+    if (!fileIsThere(txt)) {
+        string hint[] = commandHint("--vendor");
+        string msg[] = $"{vendor} has no modules.txt; {hint}";
+        return diag.fail(msg);
+    }
+    (string text[], Err te) = io.readText(txt);
+    if (te.failed()) return te;
+    defer text.destroy();
+    u32 from = 0;
+    u32 i = 0;
+    while (i <= text.len) {
+        if (i == text.len || text[i] == '\n') {
+            string line[] = strings.copy(text, from, i);
+            strings.trim(line);
+            from = i + 1;
+            bool skip = line.len == 0 || line[0] == '#';
+            if (!skip) {
+                (string a[], string b[], bool ok) = twoWords(line);
+                if (ok) {
+                    string dir[] = path.join(vendor, a);
+                    string ver[] = strings.copy("", 0, 0);
+                    if (!b.equals("local")) {
+                        ver.destroy();
+                        ver = strings.copy(b, 0, b.len);
+                    }
+                    list.modules.add(a, ver, dir);
+                    dir.destroy();
+                    ver.destroy();
+                }
+                a.destroy();
+                b.destroy();
+            }
+            line.destroy();
+        }
+        i++;
+    }
+    list.vendored = true;
+    string sumFile[] = $"{main.root}/action.sum";
+    (SumList sums, Err se) = readSums(sumFile);
+    sumFile.destroy();
+    if (se.failed()) return se;
+    defer sums.destroy();
+    u32 r = 0;
+    while (r < main.requires.count) {
+        string rp[] = $"{main.requires.items[r].target}";
+        defer rp.destroy();
+        string rv[] = $"{main.requires.items[r].version}";
+        defer rv.destroy();
+        string rc[] = $"{main.requires.items[r].commit}";
+        defer rc.destroy();
+        string rl[] = $"{main.requires.items[r].localPath}";
+        defer rl.destroy();
+        r++;
+        if (rp.len == 0) continue;
+        string wanted[] = strings.copy("", 0, 0);
+        defer wanted.destroy();
+        if (rc.len > 0) {
+            string ck[] = $"commit:{rc}";
+            string key[] = $"{rp} {ck}";
+            ck.destroy();
+            wanted.destroy();
+            wanted = sums.get(key);
+            key.destroy();
+        } else {
+            wanted.destroy();
+            wanted = strings.copy(rv, 0, rv.len);
+        }
+        s32 idx = list.modules.find(rp);
+        bool stale = idx < 0;
+        if (idx >= 0) {
+            u32 m = u32(idx);
+            bool isLocal = list.modules.items[m].version.len == 0;
+            bool wantLocal = rl.len > 0;
+            if (wantLocal != isLocal) stale = true;
+            if (rc.len > 0 && wanted.len == 0) stale = true;
+            if (!stale && wanted.len > 0 && !isLocal) {
+                string mv[] = $"{list.modules.items[m].version}";
+                if (isVersion(mv) && isVersion(wanted) && compareVersions(mv, wanted) < 0) stale = true;
+                mv.destroy();
+            }
+        }
+        if (stale) {
+            string hint[] = commandHint("--vendor");
+            string msg[] = $"vendor/ does not match the requirement of {rp} in action.json; {hint}";
+            return diag.fail(msg);
+        }
+    }
+    return Err.none;
+}
+
+// ------------------------------------------------------------ the modes
+
+/// `--fetch`: fetches every version the requirement graph of `main` needs into
+/// the cache, checks or records its checksum, and rewrites action.sum. `said`
+/// gets the lines to print.
+pub Err fetchModules(ModuleFile main, KeyList said, Diagnostics diag) {
+    string sumFile[] = $"{main.root}/action.sum";
+    defer sumFile.destroy();
+    if (main.requires.count == 0 && !fileIsThere(sumFile)) {
+        string msg[] = $"{main.root}/action.json requires no modules";
+        said.add(msg);
+        return Err.none;
+    }
+    (SumList sums, Err se) = readSums(sumFile);
+    if (se.failed()) return se;
+    defer sums.destroy();
+    SumList newSums = SumList.create();
+    defer newSums.destroy();
+    SelectedList selected = SelectedList.create();
+    defer selected.destroy();
+    Err we = walkRequirements(main, true, selected, sums, newSums, said, diag);
+    if (we.failed()) return we;
+    Err wr = writeSums(sumFile, newSums);
+    if (wr.failed()) return wr;
+    if (said.count == 0) {
+        string msg[] = "all required modules are in the cache";
+        said.add(msg);
+    }
+    return Err.none;
+}
+
+/// Copies `from` and everything below it to `to`.
+Err copyTree(string from, string to, Diagnostics diag) {
+    ref string files[] = string.createArray(16);
+    defer files.destroyArray();
+    u32 count[1] = {0};
+    Err ce = collectFiles(from, "", files, count, diag);
+    if (ce.failed()) return ce;
+    for (u32 i : 0..count[0]) {
+        if (!files[i].exists()) continue;
+        string rel[] = $"{files[i]}";
+        defer rel.destroy();
+        string src[] = path.join(from, rel);
+        defer src.destroy();
+        string dst[] = path.join(to, rel);
+        defer dst.destroy();
+        string folder[] = path.dir(dst);
+        Err de = makeDirs(folder, diag);
+        folder.destroy();
+        if (de.failed()) return de;
+        (u8 data[], Err re) = io.readFile(src);
+        if (re.failed()) return re;
+        defer data.destroyArray();
+        Err we = io.writeFile(dst, data);
+        if (we.failed()) return we;
+    }
+    return Err.none;
+}
+
+/// `--vendor`: copies the selected versions, which must be in the cache, into
+/// vendor/ and writes vendor/modules.txt.
+pub Err vendorModules(ModuleFile main, KeyList said, Diagnostics diag) {
+    string vendor[] = $"{main.root}/vendor";
+    defer vendor.destroy();
+    string hidden[] = $"{vendor}.old";
+    defer hidden.destroy();
+    if (dirIsThere(vendor)) {
+        if (dirIsThere(hidden)) {
+            Err he = removeTree(hidden, diag);
+            if (he.failed()) return he;
+        }
+        Err re = os.rename(vendor, hidden);
+        if (re.failed()) {
+            string msg[] = $"cannot move '{vendor}' out of the way";
+            return diag.fail(msg);
+        }
+    }
+    BuildList list = BuildList.create();
+    defer list.destroy();
+    (BuildList built, Err be) = buildList(main, diag);
+    if (be.failed()) {
+        if (dirIsThere(hidden)) {
+            Err back = os.rename(hidden, vendor);
+            if (back.failed()) {
+                string msg[] = $"cannot put '{hidden}' back as '{vendor}'";
+                _ = diag.fail(msg);
+            }
+        }
+        return be;
+    }
+    list.destroy();
+    list = built;
+    if (dirIsThere(hidden)) {
+        Err he = removeTree(hidden, diag);
+        if (he.failed()) return he;
+    }
+    if (list.modules.count == 0) {
+        string msg[] = "no modules to vendor";
+        said.add(msg);
+        return Err.none;
+    }
+    KeyList paths = KeyList.create();
+    defer paths.destroy();
+    for (u32 i : 0..list.modules.count) {
+        string p[] = $"{list.modules.items[i].target}";
+        paths.add(p);
+        p.destroy();
+    }
+    sortTexts(paths.items, paths.count);
+    strings.Builder txt;
+    defer txt.destroy();
+    txt.put("# Written by action --vendor: the modules this build uses.\n");
+    for (u32 i : 0..paths.count) {
+        if (!paths.items[i].exists()) continue;
+        string p[] = $"{paths.items[i]}";
+        defer p.destroy();
+        s32 idx = list.modules.find(p);
+        if (idx < 0) continue;
+        u32 m = u32(idx);
+        string src[] = $"{list.modules.items[m].dir}";
+        defer src.destroy();
+        string ver[] = $"{list.modules.items[m].version}";
+        defer ver.destroy();
+        string to[] = path.join(vendor, p);
+        defer to.destroy();
+        Err ce = copyTree(src, to, diag);
+        if (ce.failed()) return ce;
+        txt.put(p);
+        txt.put(" ");
+        if (ver.len == 0) txt.put("local");
+        else txt.put(ver);
+        txt.put("\n");
+        string name[] = strings.copy("local", 0, 5);
+        defer name.destroy();
+        if (ver.len > 0) {
+            name.destroy();
+            name = strings.copy(ver, 0, ver.len);
+        }
+        string msg[] = $"vendored {p} {name}";
+        said.add(msg);
+    }
+    string txtPath[] = path.join(vendor, "modules.txt");
+    defer txtPath.destroy();
+    string body[] = txt.take();
+    Err we = io.writeText(txtPath, body);
+    body.destroy();
+    return we;
+}
+
+/// `--verify`: checks the cached versions listed in action.sum, and the
+/// vendored ones, against action.sum, without the network. `said` gets the
+/// lines to print.
+pub Err verifyModules(ModuleFile main, KeyList said, Diagnostics diag) {
+    string sumFile[] = $"{main.root}/action.sum";
+    defer sumFile.destroy();
+    (SumList sums, Err se) = readSums(sumFile);
+    if (se.failed()) return se;
+    defer sums.destroy();
+    sums.sort();
+    bool ok = true;
+    for (u32 i : 0..sums.count) {
+        if (!sums.key[i].exists()) continue;
+        string key[] = $"{sums.key[i]}";
+        defer key.destroy();
+        string want[] = $"{sums.value[i]}";
+        defer want.destroy();
+        (string p[], string v[], bool split) = twoWords(key);
+        defer p.destroy();
+        defer v.destroy();
+        if (!split) continue;
+        if (strings.startsWith(v, "commit:")) continue;
+        string dir[] = cacheDir(p, v, diag);
+        defer dir.destroy();
+        if (!dirIsThere(dir)) {
+            string msg[] = $"{p} {v}: not in the cache (not checked)";
+            said.add(msg);
+            continue;
+        }
+        (string got[], Err he) = dirHash(dir, diag);
+        if (he.failed()) return he;
+        defer got.destroy();
+        if (got.equals(want)) {
+            string msg[] = $"{p} {v}: ok";
+            said.add(msg);
+        } else {
+            ok = false;
+            string msg[] = $"{p} {v}: MISMATCH in the cache: {got}, action.sum has {want}";
+            said.add(msg);
+        }
+    }
+    string vendor[] = $"{main.root}/vendor";
+    bool haveVendor = dirIsThere(vendor);
+    vendor.destroy();
+    if (haveVendor) {
+        BuildList list = BuildList.create();
+        defer list.destroy();
+        Err ve = vendoredList(main, list, diag);
+        if (ve.failed()) return ve;
+        for (u32 i : 0..list.modules.count) {
+            if (!list.modules.items[i].version.exists()) continue;
+            if (list.modules.items[i].version.len == 0) continue;
+            string p[] = $"{list.modules.items[i].target}";
+            defer p.destroy();
+            string v[] = $"{list.modules.items[i].version}";
+            defer v.destroy();
+            string d[] = $"{list.modules.items[i].dir}";
+            defer d.destroy();
+            string key[] = sumKey(p, v);
+            defer key.destroy();
+            string want[] = sums.get(key);
+            defer want.destroy();
+            bool missing = !dirIsThere(d);
+            string got[] = strings.copy("", 0, 0);
+            defer got.destroy();
+            if (!missing) {
+                (string h[], Err he) = dirHash(d, diag);
+                if (he.failed()) return he;
+                got.destroy();
+                got = h;
+            }
+            if (want.len == 0) {
+                ok = false;
+                string msg[] = $"vendor/{p} {v}: no checksum in action.sum";
+                said.add(msg);
+            } else if (got.len == 0 || !got.equals(want)) {
+                ok = false;
+                string name[] = strings.copy("missing", 0, 7);
+                defer name.destroy();
+                if (got.len > 0) {
+                    name.destroy();
+                    name = strings.copy(got, 0, got.len);
+                }
+                string msg[] = $"vendor/{p} {v}: MISMATCH: {name}, action.sum has {want}";
+                said.add(msg);
+            } else {
+                string msg[] = $"vendor/{p} {v}: ok";
+                said.add(msg);
+            }
+        }
+    }
+    if (!ok) {
+        string msg[] = "some modules do not match action.sum";
+        return diag.fail(msg);
+    }
+    return Err.none;
+}
