@@ -1,0 +1,716 @@
+// lib/tools/action/loader.act
+// Loading a program: the files it names, the files they import, and the
+// packages they import (Road to Action Tools, 7.5; AT 10.16).
+//
+// A program is one unit of files, its own package (`package main;`), and each
+// package it imports with `import "module/path";` is another. A file that
+// imports another file with `import "x.act";` joins the unit of the file that
+// imports it. The declarations of a unit are added to the program in the order
+// the files give them, and a file imported by another comes before the rest of
+// the file that imports it, so `init` runs in that order too.
+package action;
+
+import "github.com/jockm/Particle/lib/std/collections";
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/path";
+import "github.com/jockm/Particle/lib/std/strings";
+
+// --------------------------------------------------------------- one file
+
+/// A file of the unit being loaded: its path, the packages it imports and the
+/// names it gives them, whether the caller named it, and whether its
+/// declarations are in the program yet.
+type UnitFile {
+    string source[];
+    FileImports imports;
+    bool own;
+    bool emitted;
+}
+
+void UnitFile.destroy() {
+    if (this.source.exists()) this.source.destroy();
+    this.imports.destroy();
+}
+
+type UnitFileList = [T = UnitFile] collections.List;
+
+/// The place of the file of path `p` in `files`, or -1.
+s32 findUnitFile(UnitFileList files, string p) {
+    if (!p.exists()) return -1;
+    for (u32 i : 0..files.count) {
+        UnitFile f = files.get(i);
+        if (f.source.exists() && f.source.equals(p)) return s32(i);
+    }
+    return -1;
+}
+
+/// Adds a file to those of the unit being loaded.
+void addUnitFile(UnitFileList files, string p, bool own) {
+    UnitFile f = UnitFile.create();
+    f.source = strings.copy(p, 0, p.len);
+    f.own = own;
+    f.emitted = false;
+    files.add(f);
+}
+
+/// Whether a folder is there.
+bool dirIsThere(string p) {
+    os.Info info;
+    Err e = os.stat(p, info);
+    return e.ok() && info.kind == os.Kind.DIR;
+}
+
+/// The path of an import, without the quotes around it.
+string[] unquotePath(string raw) {
+    if (raw.len >= 2 && raw[0] == '"' && raw[raw.len - 1] == '"') {
+        return strings.copy(raw, 1, raw.len - 1);
+    }
+    return strings.copy(raw, 0, raw.len);
+}
+
+// ----------------------------------------------------------------- loading
+
+/// A program's files and the packages they import, loaded one after another.
+pub type Loader {
+    ref string incDirs[];
+    u32 incCount;
+    ref PackageList packages;
+    ref Diagnostics diag;
+    ref Program merged;
+    string startDir[];
+    string moduleRoot[];
+    string moduleName[];
+    bool foundModule;
+    ref string loading[];
+    u32 loadingCount;
+}
+
+/// Starts loading into `merged`, with `diag` for the errors it finds.
+pub void Loader.start(Program merged, Diagnostics diag) {
+    this.incDirs = string.createArray(4);
+    this.incCount = 0;
+    this.packages = PackageList.create();
+    this.diag = diag;
+    this.merged = merged;
+    this.startDir = strings.copy("", 0, 0);
+    this.moduleRoot = strings.copy("", 0, 0);
+    this.moduleName = strings.copy("", 0, 0);
+    this.foundModule = false;
+    this.loading = string.createArray(4);
+    this.loadingCount = 0;
+}
+
+/// Searches this folder too for the files an `import "x.act";` names.
+pub void Loader.addIncludeDir(string d) {
+    if (this.incCount == this.incDirs.len) this.incDirs.resize(this.incDirs.len * 2);
+    this.incDirs[this.incCount] = strings.copy(d, 0, d.len);
+    this.incCount++;
+}
+
+/// Gives back everything the loader holds. Call it when the program is made.
+pub void Loader.finish() {
+    if (this.packages.exists()) this.packages.destroy();
+    if (this.loading.exists()) {
+        for (u32 i : 0..this.loadingCount) {
+            if (this.loading[i].exists()) this.loading[i].destroy();
+        }
+        this.loading.destroyArray();
+    }
+    if (this.incDirs.exists()) {
+        for (u32 i : 0..this.incCount) {
+            if (this.incDirs[i].exists()) this.incDirs[i].destroy();
+        }
+        this.incDirs.destroyArray();
+    }
+    if (this.startDir.exists()) this.startDir.destroy();
+    if (this.moduleRoot.exists()) this.moduleRoot.destroy();
+    if (this.moduleName.exists()) this.moduleName.destroy();
+    this.loadingCount = 0;
+    this.incCount = 0;
+}
+
+/// Loads the program whose own files are `inputs` into `merged`.
+pub Err Loader.loadProgram(ref string inputs[], u32 inputCount) {
+    if (!inputs.exists() || inputCount == 0) return Err.none;
+    if (this.startDir.exists()) this.startDir.destroy();
+    this.startDir = path.dir(inputs[0]);
+
+    UnitFileList files = UnitFileList.create();
+    for (u32 i : 0..inputCount) {
+        if (!inputs[i].exists()) continue;
+        if (findUnitFile(files, inputs[i]) >= 0) continue;
+        addUnitFile(files, inputs[i], true);
+    }
+    Err e = Err.none;
+    if (files.count > 0) {
+        PackageInfo none = PackageInfo.create();
+        e = this.loadUnit(files, files.count, "", "main", none);
+    }
+    files.destroy();
+    return e;
+}
+
+// ------------------------------------------------------------ the tokens
+
+/// The tokens of the file at `p`.
+Err Loader.readTokens(string p, TokenList out) {
+    (string src[], Err re) = io.readText(p);
+    if (re.failed() || !src.exists()) {
+        if (src.exists()) src.destroy();
+        string msg[] = $"cannot read '{p}'";
+        Err e = this.diag.fail(msg);
+        msg.destroy();
+        return e;
+    }
+    Err te = tokenize(src, p, out, this.diag);
+    src.destroy();
+    return te;
+}
+
+/// The file an `import "x.act";` of `fromFile` names, or "" if it is not there.
+string[] Loader.resolveFile(string rel, string fromFile) {
+    if (fileIsThere(rel)) return strings.copy(rel, 0, rel.len);
+    string fromDir[] = path.dir(fromFile);
+    string local[] = path.join(fromDir, rel);
+    fromDir.destroy();
+    if (fileIsThere(local)) return local;
+    local.destroy();
+    for (u32 i : 0..this.incCount) {
+        if (!this.incDirs[i].exists()) continue;
+        string cand[] = path.join(this.incDirs[i], rel);
+        if (fileIsThere(cand)) return cand;
+        cand.destroy();
+    }
+    return strings.copy("", 0, 0);
+}
+
+/// Parses one file of a unit, with the names of the packages it imports, and
+/// with the unit's own names, when it has a `prefix`, given their internal names.
+Err Loader.parseFile(UnitFile f, string prefix, NameSet own, NameSet plain, NameSet used, Program out) {
+    TokenList toks;
+    Err te = this.readTokens(f.source, toks);
+    if (te.failed()) return te;
+    TokenList rewritten;
+    Err re = rewritePackageTokens(toks, rewritten, this.packages, f.imports, prefix, own, plain, used,
+                                  this.diag);
+    toks.destroy();
+    if (re.failed()) {
+        rewritten.destroy();
+        return re;
+    }
+    Err pe = parse(rewritten, out, this.diag);
+    rewritten.destroy();
+    return pe;
+}
+
+// ------------------------------------------------------------- the module
+
+/// Finds the action.json that names the module, and the module's name.
+Err Loader.findModule() {
+    (string root[], Err me) = findModuleRoot(this.startDir, this.diag);
+    if (me.failed()) return me;
+    this.moduleRoot = root;
+    string aj[] = path.join(this.moduleRoot, "action.json");
+    (string nm[], bool named) = readModuleName(aj);
+    aj.destroy();
+    if (!named) {
+        string msg[] = $"{this.moduleRoot}/action.json names no module: give its action section a module name";
+        Err e = this.diag.fail(msg);
+        msg.destroy();
+        return e;
+    }
+    this.moduleName = nm;
+    this.foundModule = true;
+    return Err.none;
+}
+
+/// The package folder's .act files, in the order the folder gives them: in
+/// `out`, `count[0]` of them.
+Err Loader.listActFiles(string folder, ref string out[], u32 count[]) {
+    count[0] = 0;
+    (os.Dir d, Err oe) = os.openDir(folder);
+    if (oe.failed()) {
+        string msg[] = $"{folder}: cannot read the folder";
+        Err fe = this.diag.fail(msg);
+        msg.destroy();
+        return fe;
+    }
+    u32 n = 0;
+    bool more = true;
+    while (more) {
+        string name[512];
+        (bool any, Err re) = d.next(name);
+        if (re.failed()) break;
+        more = any;
+        if (!more) break;
+        string nm[] = strings.copy(name, 0, name.len);
+        bool use = true;
+        if (!strings.endsWith(nm, ".act")) use = false;
+        if (strings.endsWith(nm, "_test.act")) use = false;
+        if (nm.len >= 2 && nm[0] == '.' && nm[1] == '_') use = false;
+        if (use) {
+            if (n == out.len) out.resize(out.len * 2);
+            out[n] = path.join(folder, nm);
+            n++;
+        }
+        nm.destroy();
+    }
+    d.destroy();
+    count[0] = n;
+    return Err.none;
+}
+
+/// Makes a place in the packages for one more, and gives its number.
+u32 Loader.reservePackage() {
+    if (!this.packages.items.exists()) this.packages.items = PackageInfo.createArray(8);
+    if (this.packages.count == this.packages.items.len) {
+        this.packages.items.resize(this.packages.items.len * 2);
+    }
+    u32 at = this.packages.count;
+    this.packages.count++;
+    return at;
+}
+
+/// Loads the package `ipath`, imported at `loc`, and gives its number in the
+/// packages. A package is read once, however many files import it.
+(u32, Err) Loader.importPackage(string ipath, string loc) {
+    if (!this.foundModule) {
+        Err me = this.findModule();
+        if (me.failed()) return (0, me);
+    }
+    string rel[] = strings.copy("", 0, 0);
+    bool mine = false;
+    if (ipath.equals(this.moduleName)) {
+        mine = true;
+    } else {
+        string head[] = $"{this.moduleName}/";
+        if (strings.startsWith(ipath, head)) {
+            mine = true;
+            rel.destroy();
+            rel = strings.copy(ipath, this.moduleName.len + 1, ipath.len);
+        }
+        head.destroy();
+    }
+    if (!mine) {
+        rel.destroy();
+        string msg[] = $"{loc}: no package '{ipath}' in module '{this.moduleName}': another module's packages are not read yet";
+        Err e = this.diag.fail(msg);
+        msg.destroy();
+        return (0, e);
+    }
+    (string prefix[], Err pe) = packagePrefix(rel, ipath, loc, this.diag);
+    if (pe.failed()) {
+        rel.destroy();
+        return (0, pe);
+    }
+    string folder[] = path.join(this.moduleRoot, rel);
+    rel.destroy();
+    if (!dirIsThere(folder)) {
+        string msg[] = $"{loc}: package '{ipath}' not found: there is no folder '{folder}'";
+        Err e = this.diag.fail(msg);
+        msg.destroy();
+        folder.destroy();
+        prefix.destroy();
+        return (0, e);
+    }
+    for (u32 j : 0..this.loadingCount) {
+        if (this.loading[j].exists() && this.loading[j].equals(folder)) {
+            string msg[] = $"{loc}: import cycle: package '{ipath}' is being loaded already";
+            Err e = this.diag.fail(msg);
+            msg.destroy();
+            folder.destroy();
+            prefix.destroy();
+            return (0, e);
+        }
+    }
+    for (u32 j : 0..this.packages.count) {
+        if (this.packages.items[j].dir.exists() && this.packages.items[j].dir.equals(folder)) {
+            folder.destroy();
+            prefix.destroy();
+            return (j, Err.none);
+        }
+    }
+    ref string actFiles[] = string.createArray(16);
+    u32 actCount[1] = {0};
+    Err le = this.listActFiles(folder, actFiles, actCount);
+    if (le.failed()) {
+        actFiles.destroyArray();
+        folder.destroy();
+        prefix.destroy();
+        return (0, le);
+    }
+    if (actCount[0] == 0) {
+        string msg[] = $"{loc}: package '{ipath}' has no .act files";
+        Err e = this.diag.fail(msg);
+        msg.destroy();
+        destroyFileList(actFiles, actCount[0]);
+        actFiles.destroyArray();
+        folder.destroy();
+        prefix.destroy();
+        return (0, e);
+    }
+
+    if (this.loadingCount == this.loading.len) this.loading.resize(this.loading.len * 2);
+    this.loading[this.loadingCount] = strings.copy(folder, 0, folder.len);
+    this.loadingCount++;
+
+    u32 index = this.reservePackage();
+    this.packages.items[index].ipath = strings.copy(ipath, 0, ipath.len);
+    this.packages.items[index].prefix = prefix;
+    this.packages.items[index].dir = folder;
+
+    UnitFileList unit = UnitFileList.create();
+    for (u32 j : 0..actCount[0]) {
+        if (actFiles[j].exists()) addUnitFile(unit, actFiles[j], true);
+    }
+    Err ue = this.loadUnit(unit, unit.count, this.packages.items[index].prefix, "", this.packages.items[index]);
+    unit.destroy();
+    destroyFileList(actFiles, actCount[0]);
+    actFiles.destroyArray();
+    this.loadingCount--;
+    if (this.loading[this.loadingCount].exists()) this.loading[this.loadingCount].destroy();
+    if (ue.failed()) return (0, ue);
+    return (index, Err.none);
+}
+
+/// Gives back the file names a folder gave. The array itself is the caller's.
+void destroyFileList(ref string files[], u32 count) {
+    if (!files.exists()) return;
+    for (u32 i : 0..count) {
+        if (files[i].exists()) files[i].destroy();
+    }
+}
+
+// ------------------------------------------------------------ one unit
+
+/// Loads one unit: the files named in `files` (its own, `ownCount` of them),
+/// the files they import, and the packages they import. With a `prefix` the
+/// unit is a package: its own names get internal names. The unit's name is
+/// what its own files say, and with `mustName` that is what they must say.
+Err Loader.loadUnit(UnitFileList files, u32 ownCount, string prefix, string mustName, PackageInfo info) {
+    bool isProgram = prefix.len == 0;
+    string unitName[] = strings.copy("", 0, 0);
+
+    // The unit's name: the owned files' `package` lines
+    u32 i = 0;
+    while (i < ownCount && i < files.count) {
+        UnitFile f = files.get(i);
+        i++;
+        TokenList toks;
+        Err te = this.readTokens(f.source, toks);
+        if (te.failed()) {
+            unitName.destroy();
+            return te;
+        }
+        (string pkgName[], bool hasPkg, Err pe) = scanPackage(toks, this.diag);
+        toks.destroy();
+        if (pe.failed()) {
+            if (pkgName.exists()) pkgName.destroy();
+            unitName.destroy();
+            return pe;
+        }
+        if (isProgram) {
+            if (hasPkg && !pkgName.equals(mustName)) {
+                string msg[] = $"{f.source}: the program's files must say 'package {mustName};', not 'package {pkgName};'";
+                Err e = this.diag.fail(msg);
+                msg.destroy();
+                pkgName.destroy();
+                unitName.destroy();
+                return e;
+            }
+            if (hasPkg && unitName.len > 0 && !pkgName.equals(unitName)) {
+                string msg[] = $"{f.source} says 'package {pkgName};', but the other files of the program say 'package {unitName};'";
+                Err e = this.diag.fail(msg);
+                msg.destroy();
+                pkgName.destroy();
+                unitName.destroy();
+                return e;
+            }
+            if (!hasPkg && unitName.len > 0) {
+                string msg[] = $"{f.source}: every file of the program must start with 'package {mustName};' when one does";
+                Err e = this.diag.fail(msg);
+                msg.destroy();
+                pkgName.destroy();
+                unitName.destroy();
+                return e;
+            }
+            if (hasPkg && unitName.len == 0) {
+                unitName.destroy();
+                unitName = strings.copy(pkgName, 0, pkgName.len);
+            }
+        } else {
+            if (!hasPkg) {
+                string msg[] = $"{f.source}: every file in a package's folder must start with a 'package' line";
+                Err e = this.diag.fail(msg);
+                msg.destroy();
+                pkgName.destroy();
+                unitName.destroy();
+                return e;
+            }
+            if (unitName.len > 0 && !pkgName.equals(unitName)) {
+                string msg[] = $"{f.source} says 'package {pkgName};', but the other files in its folder say 'package {unitName};'";
+                Err e = this.diag.fail(msg);
+                msg.destroy();
+                pkgName.destroy();
+                unitName.destroy();
+                return e;
+            }
+            if (unitName.len == 0) {
+                unitName.destroy();
+                unitName = strings.copy(pkgName, 0, pkgName.len);
+            }
+        }
+        pkgName.destroy();
+    }
+
+    if (info.name.exists()) info.name.destroy();
+    info.name = strings.copy(unitName, 0, unitName.len);
+
+    // The files they import, and the packages they import
+    i = 0;
+    while (i < files.count) {
+        UnitFile f = files.get(i);
+        i++;
+        TokenList toks;
+        Err te = this.readTokens(f.source, toks);
+        if (te.failed()) {
+            unitName.destroy();
+            return te;
+        }
+        (string pkgName[], bool hasPkg, Err pe) = scanPackage(toks, this.diag);
+        if (pkgName.exists()) pkgName.destroy();
+        if (pe.failed()) {
+            toks.destroy();
+            unitName.destroy();
+            return pe;
+        }
+        if (!f.own && hasPkg) {
+            string msg[] = $"{f.source}: a file of a package is imported with its folder; this file is in one";
+            Err e = this.diag.fail(msg);
+            msg.destroy();
+            toks.destroy();
+            unitName.destroy();
+            return e;
+        }
+        PackageImportList imports = PackageImportList.create();
+        Err se = scanImports(toks, imports, this.diag);
+        toks.destroy();
+        if (se.failed()) {
+            imports.destroy();
+            unitName.destroy();
+            return se;
+        }
+        u32 k = 0;
+        while (k < imports.count) {
+            string target[] = $"{imports.items[k].target}";
+            string aloc[] = $"{imports.items[k].loc}";
+            string alias[] = $"{imports.items[k].alias}";
+            k++;
+            if (target.len == 0) {
+                target.destroy();
+                aloc.destroy();
+                alias.destroy();
+                continue;
+            }
+            if (strings.endsWith(target, ".act")) {
+                string res[] = this.resolveFile(target, f.source);
+                if (!res.exists() || res.len == 0) {
+                    string msg[] = $"{aloc}: imported file '{target}' not found, from {f.source}";
+                    Err e = this.diag.fail(msg);
+                    msg.destroy();
+                    res.destroy();
+                    target.destroy();
+                    aloc.destroy();
+                    imports.destroy();
+                    unitName.destroy();
+                    return e;
+                }
+                if (findUnitFile(files, res) < 0) addUnitFile(files, res, false);
+                res.destroy();
+                target.destroy();
+                aloc.destroy();
+                alias.destroy();
+                continue;
+            }
+            (u32 which, Err ie) = this.importPackage(target, aloc);
+            if (ie.failed()) {
+                target.destroy();
+                aloc.destroy();
+                alias.destroy();
+                imports.destroy();
+                unitName.destroy();
+                return ie;
+            }
+            string as[] = $"{alias}";
+            if (as.len == 0) {
+                string nm[] = $"{this.packages.items[which].name}";
+                as.destroy();
+                as = nm;
+            }
+            if (f.imports.has(as)) {
+                string msg[] = $"{aloc}: '{as}' already names another import of this file";
+                Err e = this.diag.fail(msg);
+                msg.destroy();
+                as.destroy();
+                target.destroy();
+                aloc.destroy();
+                alias.destroy();
+                imports.destroy();
+                unitName.destroy();
+                return e;
+            }
+            f.imports.add(as, which);
+            as.destroy();
+            target.destroy();
+            aloc.destroy();
+            alias.destroy();
+        }
+        imports.destroy();
+    }
+    unitName.destroy();
+
+    // Pass 1: the unit's top-level names, its pub names and its plain ones
+    i = 0;
+    while (i < files.count) {
+        UnitFile f = files.get(i);
+        i++;
+        Program part;
+        NameSet none = NameSet.create();
+        NameSet noPlain = NameSet.create();
+        NameSet used = NameSet.create();
+        Err pe = this.parseFile(f, "", none, noPlain, used, part);
+        if (pe.failed()) return pe;
+        addDeclNames(part, info.names, info.pubNames, info.plainNames);
+    }
+
+    // Pass 2: its declarations go into the program
+    return this.emitAll(files, prefix, info.names, info.plainNames);
+}
+
+/// Adds the top-level names `part` declares to the unit's sets: a method's
+/// name belongs to its type, and an `asm` or `extern` name is a plain one.
+void addDeclNames(Program part, NameSet names, NameSet pubNames, NameSet plainNames) {
+    if (!part.decls.exists()) return;
+    u32 i = 0;
+    while (i < part.decls.count) {
+        Decl d = part.decls.get(i);
+        i++;
+        if (!d.exists()) continue;
+        if (d.kind == FuncDecl) {
+            FuncDecl fd = d.as(FuncDecl);
+            if (fd.receiver.exists() && fd.receiver.len > 0) continue;
+            if (!fd.name.exists()) continue;
+            names.add(fd.name);
+            if (fd.isPub) pubNames.add(fd.name);
+            if (fd.isAsm || fd.isExtern) plainNames.add(fd.name);
+        } else if (d.kind == TypeDecl) {
+            TypeDecl td = d.as(TypeDecl);
+            names.add(td.name);
+            if (td.isPub) pubNames.add(td.name);
+        } else if (d.kind == TypeAliasDecl) {
+            TypeAliasDecl ta = d.as(TypeAliasDecl);
+            names.add(ta.name);
+            if (ta.isPub) pubNames.add(ta.name);
+        } else if (d.kind == ErrorDecl) {
+            ErrorDecl ed = d.as(ErrorDecl);
+            names.add(ed.name);
+            if (ed.isPub) pubNames.add(ed.name);
+        } else if (d.kind == InterfaceDecl) {
+            InterfaceDecl id = d.as(InterfaceDecl);
+            names.add(id.name);
+            if (id.isPub) pubNames.add(id.name);
+        } else if (d.kind == GlobalVarDecl) {
+            GlobalVarDecl gv = d.as(GlobalVarDecl);
+            names.add(gv.name);
+            if (gv.isPub) pubNames.add(gv.name);
+        } else if (d.kind == EnumDecl) {
+            EnumDecl en = d.as(EnumDecl);
+            names.add(en.name);
+            if (en.isPub) pubNames.add(en.name);
+            if (en.members.exists()) {
+                u32 m = 0;
+                while (m < en.members.count) {
+                    EnumMember em = en.members.get(m);
+                    m++;
+                    if (!em.exists() || !em.name.exists()) continue;
+                    names.add(em.name);
+                    if (en.isPub) pubNames.add(em.name);
+                }
+            }
+        }
+    }
+}
+
+/// Adds the declarations of every file of a unit to the program.
+Err Loader.emitAll(UnitFileList files, string prefix, NameSet own, NameSet plain) {
+    u32 i = 0;
+    while (i < files.count) {
+        UnitFile f = files.get(i);
+        i++;
+        Err e = this.emitFile(files, f, prefix, own, plain);
+        if (e.failed()) return e;
+    }
+    return Err.none;
+}
+
+/// Adds one file's declarations to the program, and those of the files it
+/// imports before the rest of it.
+Err Loader.emitFile(UnitFileList files, UnitFile f, string prefix, NameSet own, NameSet plain) {
+    if (f.emitted) return Err.none;
+    f.emitted = true;
+    Program part;
+    NameSet used = NameSet.create();
+    Err pe = this.parseFile(f, prefix, own, plain, used, part);
+    if (pe.failed()) return pe;
+    bool isProgram = prefix.len == 0;
+    if (isProgram && part.packageName.exists() && part.packageName.len > 0 &&
+        (!this.merged.packageName.exists() || this.merged.packageName.len == 0)) {
+        if (this.merged.packageName.exists()) this.merged.packageName.destroy();
+        this.merged.packageName = strings.copy(part.packageName, 0, part.packageName.len);
+    }
+    if (!part.decls.exists()) return Err.none;
+    u32 di = 0;
+    while (di < part.decls.count) {
+        Decl d = part.decls.get(di);
+        di++;
+        if (!d.exists()) continue;
+        if (d.kind == PackageDecl) continue;
+        if (d.kind == ImportDecl) {
+            ImportDecl imp = d.as(ImportDecl);
+            if (!imp.path.exists()) continue;
+            string rel[] = unquotePath(imp.path);
+            if (!strings.endsWith(rel, ".act")) {
+                rel.destroy();
+                continue;
+            }
+            string res[] = this.resolveFile(rel, f.source);
+            rel.destroy();
+            s32 at = findUnitFile(files, res);
+            res.destroy();
+            if (at >= 0) {
+                UnitFile target = files.get(u32(at));
+                Err ie = this.emitFile(files, target, prefix, own, plain);
+                if (ie.failed()) return ie;
+            }
+            continue;
+        }
+        if (d.kind == FuncDecl) {
+            FuncDecl fd = d.as(FuncDecl);
+            bool isMethod = fd.receiver.exists() && fd.receiver.len > 0;
+            string plainName[] = baseName(fd.name);
+            defer plainName.destroy();
+            if (!isProgram && !isMethod && plainName.equals("main")) {
+                string msg[] = $"{f.source}:{fd.loc.line}:{fd.loc.col}: a package cannot declare 'main': it belongs to the program";
+                Err me = this.diag.fail(msg);
+                msg.destroy();
+                return me;
+            }
+            this.merged.decls.add(fd);
+            continue;
+        }
+        this.merged.decls.add(d);
+    }
+    return Err.none;
+}

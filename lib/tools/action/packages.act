@@ -1,0 +1,555 @@
+// lib/tools/action/packages.act
+// Packages: the module a program belongs to, a package's names, and the
+// rewrite that gives them their internal names (Road to Action Tools, 7.5;
+// AT 10.16).
+//
+// A package is a folder of .act files that each start with `package name;`.
+// It is imported by its path: the module's name (from action.json) and the
+// folder below action.json's folder, as in Go:
+//
+//   import "github.com/jockm/Particle/apps/act/packages/geometry";
+//
+// Every top-level name a package declares gets an internal name: its prefix
+// (the folder, with `.` between the parts) and the name, between them `..`:
+// `init` in apps/act/packages/geometry is `apps.act.packages.geometry..init`.
+// That is done on the tokens before the files are parsed, so the rest of the
+// compiler sees one program with ordinary names: in a package's own files,
+// each use of one of its top-level names; in any file, `alias.name` for a
+// package it imports. The program's own package (`package main;`) keeps its
+// names, and so do `asm` and `extern` prototypes, whose names are labels or C
+// names.
+package action;
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/json";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/path";
+import "github.com/jockm/Particle/lib/std/strings";
+
+// ------------------------------------------------------------------- names
+
+/// Names that are there once, in the order they were added.
+pub type NameSet {
+    pub ref string items[];
+    pub u32 count;
+}
+
+pub bool NameSet.has(string name) {
+    if (!this.items.exists() || !name.exists()) return false;
+    for (u32 i : 0..this.count) {
+        if (this.items[i].exists() && this.items[i].equals(name)) return true;
+    }
+    return false;
+}
+
+pub void NameSet.add(string name) {
+    if (!name.exists() || this.has(name)) return;
+    if (!this.items.exists()) this.items = string.createArray(16);
+    if (this.count == this.items.len) this.items.resize(this.items.len * 2);
+    this.items[this.count] = strings.copy(name, 0, name.len);
+    this.count++;
+}
+
+pub void NameSet.destroy() {
+    if (this.items.exists()) {
+        for (u32 i : 0..this.count) {
+            if (this.items[i].exists()) this.items[i].destroy();
+        }
+        this.items.destroyArray();
+    }
+    this.count = 0;
+}
+
+// ----------------------------------------------------------------- imports
+
+/// One `import "path" as name;` of a file, from its tokens.
+pub type PackageImport {
+    pub string target[];
+    pub string alias[];
+    pub string loc[];
+    pub bool isDynamic;
+}
+
+pub void PackageImport.destroy() {
+    if (this.target.exists()) this.target.destroy();
+    if (this.alias.exists()) this.alias.destroy();
+    if (this.loc.exists()) this.loc.destroy();
+}
+
+/// The imports of one file.
+pub type PackageImportList {
+    pub PackageImport items[];
+    pub u32 count;
+}
+
+pub void PackageImportList.add(string ipath, string alias, string loc) {
+    if (!this.items.exists()) this.items = PackageImport.createArray(4);
+    if (this.count == this.items.len) this.items.resize(this.items.len * 2);
+    this.items[this.count].target = strings.copy(ipath, 0, ipath.len);
+    this.items[this.count].alias = strings.copy(alias, 0, alias.len);
+    this.items[this.count].loc = strings.copy(loc, 0, loc.len);
+    this.items[this.count].isDynamic = false;
+    this.count++;
+}
+
+pub void PackageImportList.destroy() {
+    if (this.items.exists()) this.items.destroyArray();
+    this.count = 0;
+}
+
+// ----------------------------------------------------------------- packages
+
+/// One loaded package: where it is, its names, and which of them are `pub`.
+pub type PackageInfo {
+    pub string ipath[];
+    pub string name[];
+    pub string prefix[];
+    pub string dir[];
+    pub NameSet names;
+    pub NameSet pubNames;
+    pub NameSet plainNames;
+}
+
+pub void PackageInfo.destroy() {
+    if (this.ipath.exists()) this.ipath.destroy();
+    if (this.name.exists()) this.name.destroy();
+    if (this.prefix.exists()) this.prefix.destroy();
+    if (this.dir.exists()) this.dir.destroy();
+    this.names.destroy();
+    this.pubNames.destroy();
+    this.plainNames.destroy();
+}
+
+/// The internal name of `name` in this package: its prefix, `..`, and the name.
+pub string[] PackageInfo.internal(string name) {
+    string out[] = $"{this.prefix}..{name}";
+    return out;
+}
+
+/// The name a top-level name is declared with inside its package: the part
+/// after the `..` of its internal name, and the whole name when it has none.
+/// A package's `init` and `teardown` are found by it.
+pub string[] baseName(string name) {
+    if (!name.exists()) return strings.copy("", 0, 0);
+    s32 mark = strings.lastIndexOf(name, "..");
+    if (mark < 0) return strings.copy(name, 0, name.len);
+    u32 from = u32(mark) + 2;
+    if (from >= name.len) return strings.copy(name, 0, name.len);
+    return strings.copy(name, from, name.len);
+}
+
+/// The packages a program imports.
+pub type PackageList {
+    pub PackageInfo items[];
+    pub u32 count;
+}
+
+/// The package imported as `alias`, or -1 when there is none.
+pub s32 PackageList.find(string alias) {
+    if (!this.items.exists() || !alias.exists()) return -1;
+    for (u32 i : 0..this.count) {
+        if (this.items[i].name.exists() && this.items[i].name.equals(alias)) return s32(i);
+    }
+    return -1;
+}
+
+/// The packages one file imports, by the name it gives each of them: an
+/// index into the program's PackageList.
+pub type FileImports {
+    pub ref string alias[];
+    pub u32 index[];
+    pub u32 count;
+}
+
+pub s32 FileImports.find(string alias) {
+    if (!this.alias.exists() || !alias.exists()) return -1;
+    for (u32 i : 0..this.count) {
+        if (this.alias[i].exists() && this.alias[i].equals(alias)) return s32(this.index[i]);
+    }
+    return -1;
+}
+
+pub bool FileImports.has(string alias) {
+    if (!this.alias.exists() || !alias.exists()) return false;
+    for (u32 i : 0..this.count) {
+        if (this.alias[i].exists() && this.alias[i].equals(alias)) return true;
+    }
+    return false;
+}
+
+pub void FileImports.add(string alias, u32 index) {
+    if (!this.alias.exists()) {
+        this.alias = string.createArray(4);
+        this.index = u32.createArray(4);
+    }
+    if (this.count == this.alias.len) {
+        this.alias.resize(this.alias.len * 2);
+        this.index.resize(this.index.len * 2);
+    }
+    this.alias[this.count] = strings.copy(alias, 0, alias.len);
+    this.index[this.count] = index;
+    this.count++;
+}
+
+pub void FileImports.destroy() {
+    if (this.alias.exists()) {
+        for (u32 i : 0..this.count) {
+            if (this.alias[i].exists()) this.alias[i].destroy();
+        }
+        this.alias.destroyArray();
+    }
+    if (this.index.exists()) this.index.destroyArray();
+    this.count = 0;
+}
+
+pub void PackageList.destroy() {
+    if (this.items.exists()) this.items.destroyArray();
+    this.count = 0;
+}
+
+// ------------------------------------------------------------- the module
+
+/// The folder of the module whose files are in `startDir`: the nearest
+/// action.json in it or a folder above it that names a module.
+pub (string[], Err) findModuleRoot(string startDir, Diagnostics diag) {
+    string dir[] = strings.copy(startDir, 0, startDir.len);
+    while (dir.exists() && dir.len > 0) {
+        string candidate[] = path.join(dir, "action.json");
+        if (fileIsThere(candidate)) {
+            (string name[], bool named) = readModuleName(candidate);
+            name.destroy();
+            candidate.destroy();
+            if (named) return (dir, Err.none);
+        } else {
+            candidate.destroy();
+        }
+        string up[] = path.dir(dir);
+        bool same = up.exists() && up.equals(dir);
+        dir.destroy();
+        if (!up.exists() || up.len == 0 || same) {
+            up.destroy();
+            break;
+        }
+        dir = up;
+    }
+    if (dir.exists()) dir.destroy();
+    return (strings.copy("", 0, 0), diag.fail("no action.json naming a module is here or in a folder above"));
+}
+
+bool fileIsThere(string p) {
+    os.Info info;
+    Err e = os.stat(p, info);
+    return e.ok() && info.kind == os.Kind.FILE;
+}
+
+/// The module name in the action.json at `file`: its `"module": { "name": ... }`.
+pub (string[], bool) readModuleName(string file) {
+    (string text[], Err re) = io.readText(file);
+    if (re.failed() || !text.exists()) {
+        if (text.exists()) text.destroy();
+        return (strings.copy("", 0, 0), false);
+    }
+    defer text.destroy();
+    (json.Value root, Err pe) = json.parse(text);
+    if (pe.failed() || !root.exists()) {
+        if (root.exists()) root.destroy();
+        return (strings.copy("", 0, 0), false);
+    }
+    defer root.destroy();
+    if (!root.has("action")) return (strings.copy("", 0, 0), false);
+    json.Value action = root.get("action");
+    if (!action.exists() || !action.has("module")) return (strings.copy("", 0, 0), false);
+    json.Value module = action.get("module");
+    if (!module.exists() || !module.has("name")) return (strings.copy("", 0, 0), false);
+    json.Value name = module.get("name");
+    if (!name.exists() || name.kind != json.Kind.STRING) return (strings.copy("", 0, 0), false);
+    string modName[] = $"{name.asString()}";
+    return (modName, true);
+}
+
+/// The prefix of the internal names of the package in folder `rel` of the
+/// module: each part letters and digits, starting with a letter, with `.`
+/// between the parts.
+pub (string[], Err) packagePrefix(string rel, string importPath, string loc, Diagnostics diag) {
+    strings.Builder to;
+    defer to.destroy();
+    u32 parts = 0;
+    u32 i = 0;
+    while (i < rel.len) {
+        u32 start = i;
+        while (i < rel.len && rel[i] != '/') i++;
+        if (i > start) {
+            if (parts > 0) to.put(".");
+            u32 partLen = i - start;
+            for (u32 k : 0..partLen) {
+                u8 c = rel[start + k];
+                bool ok = false;
+                if (k == 0) ok = strings.isLetter(c);
+                else ok = strings.isLetter(c) || strings.isDigit(c);
+                if (!ok) {
+                    string part[] = strings.copy(rel, start, i);
+                    defer part.destroy();
+                    string msg[] = $"{loc}: package path '{importPath}': folder '{part}' must be letters and digits, starting with a letter";
+                    return (strings.copy("", 0, 0), diag.fail(msg));
+                }
+            }
+            string partText[] = strings.copy(rel, start, i);
+            to.put(partText);
+            partText.destroy();
+            parts++;
+        }
+        i++;
+    }
+    if (parts == 0) {
+        string msg[] = $"{loc}: '{importPath}' is the module itself, not a package folder in it";
+        return (strings.copy("", 0, 0), diag.fail(msg));
+    }
+    return (to.take(), Err.none);
+}
+
+// --------------------------------------------------------- reading tokens
+
+/// A token's location as `file:line:col`.
+pub string[] tokenLoc(string fname, u32 lineno, u32 col) {
+    string out[] = $"{fname}:{lineno}:{col}";
+    return out;
+}
+
+/// The `package name;` a file starts with: the name, and whether it has one.
+/// A `package` line anywhere else is an error.
+pub (string[], bool, Err) scanPackage(TokenList toks, Diagnostics diag) {
+    if (toks.items.exists()) {
+        for (u32 i : 0..toks.count) {
+            if (toks.items[i].kind != KEYWORD || !toks.items[i].val.exists() ||
+                !toks.items[i].val.equals("package")) continue;
+            if (i != 0) {
+                string msg[] = $"{toks.items[i].fname}:{toks.items[i].lineno}:{toks.items[i].col}: 'package' must come first in the file, before any import or declaration";
+                return (strings.copy("", 0, 0), false, diag.fail(msg));
+            }
+            if (i + 1 < toks.count && toks.items[i + 1].kind == IDENT) {
+                string pkgName[] = $"{toks.items[i + 1].val}";
+                return (pkgName, true, Err.none);
+            }
+            string msg2[] = $"{toks.items[i].fname}:{toks.items[i].lineno}:{toks.items[i].col}: expected a package name after 'package'";
+            return (strings.copy("", 0, 0), false, diag.fail(msg2));
+        }
+    }
+    return (strings.copy("", 0, 0), false, Err.none);
+}
+
+/// The imports of a file, from its tokens.
+pub Err scanImports(TokenList toks, PackageImportList out, Diagnostics diag) {
+    if (!toks.items.exists()) return Err.none;
+    s32 depth = 0;
+    for (u32 i : 0..toks.count) {
+        if (toks.items[i].val.exists() && toks.items[i].val.equals("{")) depth++;
+        if (toks.items[i].val.exists() && toks.items[i].val.equals("}")) depth--;
+        if (depth != 0 || toks.items[i].kind != KEYWORD || !toks.items[i].val.exists() ||
+            !toks.items[i].val.equals("import")) continue;
+        if (i + 1 >= toks.count || toks.items[i + 1].kind != STRING) continue;
+        string quoted[] = $"{toks.items[i + 1].val}";
+        if (quoted.len < 2) {
+            quoted.destroy();
+            continue;
+        }
+        string ipath[] = strings.copy(quoted, 1, quoted.len - 1);
+        string alias[] = strings.copy("", 0, 0);
+        if (i + 3 < toks.count && toks.items[i + 2].kind == IDENT && toks.items[i + 2].val.equals("as") &&
+            toks.items[i + 3].kind == IDENT) {
+            string an[] = $"{toks.items[i + 3].val}";
+            alias.destroy();
+            alias = an;
+        }
+        string loc[] = $"{toks.items[i + 1].fname}:{toks.items[i + 1].lineno}:{toks.items[i + 1].col}";
+        out.add(ipath, alias, loc);
+        u32 after = i + 2;
+        if (alias.len > 0) after = i + 4;
+        if (after < toks.count && toks.items[after].kind == IDENT && toks.items[after].val.equals("dynamic")) {
+            out.items[out.count - 1].isDynamic = true;
+        }
+        ipath.destroy();
+        alias.destroy();
+        loc.destroy();
+        quoted.destroy();
+    }
+    return Err.none;
+}
+
+// -------------------------------------------------------- the token rewrite
+
+bool isTypeBodyName(TokenList toks, u32 i, u32 depth, u32 typeDepth, bool interfaceBody) {
+    // A field's name in a `type` body follows its type, and a method's name in
+    // an interface comes before its parameters: neither is a top-level name.
+    if (typeDepth != depth) return false;
+    if (i == 0) return false;
+    if (!toks.items[i - 1].val.exists()) return false;
+    bool afterType = toks.items[i - 1].kind == IDENT;
+    if (toks.items[i - 1].kind == KEYWORD) {
+        afterType = toks.items[i - 1].val.equals("u8") || toks.items[i - 1].val.equals("s8") ||
+                    toks.items[i - 1].val.equals("u16") || toks.items[i - 1].val.equals("s16") ||
+                    toks.items[i - 1].val.equals("u32") || toks.items[i - 1].val.equals("s32") ||
+                    toks.items[i - 1].val.equals("u64") || toks.items[i - 1].val.equals("s64") ||
+                    toks.items[i - 1].val.equals("f32") || toks.items[i - 1].val.equals("f64") ||
+                    toks.items[i - 1].val.equals("bool") || toks.items[i - 1].val.equals("string") ||
+                    toks.items[i - 1].val.equals("void");
+    }
+    if (afterType) return true;
+    if (interfaceBody && i + 1 < toks.count && toks.items[i + 1].val.exists() &&
+        toks.items[i + 1].val.equals("(")) {
+        if (!toks.items[i - 1].val.equals("{") && !toks.items[i - 1].val.equals(";")) return true;
+    }
+    return false;
+}
+
+bool isLabelToken(TokenList toks, u32 i) {
+    // `{x: 1}`, `T.create(x: 1, pos.y: 2)`
+    u32 k = i;
+    while (k + 2 < toks.count && toks.items[k + 1].val.exists() && toks.items[k + 1].val.equals(".") &&
+           toks.items[k + 2].kind == IDENT) {
+        k = k + 2;
+    }
+    return k + 1 < toks.count && toks.items[k + 1].val.exists() && toks.items[k + 1].val.equals(":");
+}
+
+/// Rewrites the tokens of one file of the program into `out`:
+///
+/// - `alias.name`, for an import of the file, becomes one name: the package's
+///   internal name for it. The name must be declared in the package and be
+///   `pub`. Any other use of an import name is an error, including declaring
+///   something with it.
+/// - With `prefix` (a file of a package other than the program's own), each
+///   use of one of the package's own top-level names becomes its internal name.
+///   Names after `.`, field names in a `type` body, the labels of `{x: 1}` and
+///   `T.create(x: 1)`, and plain names (`asm` and `extern` prototypes) are left
+///   alone.
+pub Err rewritePackageTokens(TokenList toks, TokenList out, PackageList packages, FileImports fileImports,
+                             string prefix, NameSet own, NameSet plain, NameSet used, Diagnostics diag) {
+    if (!toks.items.exists()) return Err.none;
+    u32 depth = 0;
+    u32 typeDepth = 0;
+    bool inTypeBody = false;
+    bool interfaceBody = false;
+    if (!out.items.exists()) out.items = Token.createArray(64);
+    for (u32 i : 0..toks.count) {
+        if (!toks.items[i].val.exists()) continue;
+        // `{`, `}` and everything that is not a name: copied as it is
+        if (toks.items[i].kind == PUNCT && toks.items[i].val.equals("{")) {
+            bool opens = false;
+            bool opensInterface = false;
+            if (out.count >= 2) {
+                u32 bi = out.count - 2;
+                if (out.items[bi].kind == KEYWORD && out.items[bi].val.exists() &&
+                    out.items[bi].val.equals("type")) opens = true;
+                if (out.items[bi].kind == IDENT && out.items[bi].val.exists() &&
+                    (out.items[bi].val.equals("error") || out.items[bi].val.equals("interface"))) {
+                    opens = true;
+                    opensInterface = out.items[bi].val.equals("interface");
+                }
+            }
+            if (opens && depth == 0) {
+                typeDepth = 0;
+                inTypeBody = true;
+                interfaceBody = opensInterface;
+            }
+            depth++;
+            out.add(toks.items[i].kind, toks.items[i].val, toks.items[i].lineno, toks.items[i].col,
+                    toks.items[i].fname);
+            continue;
+        }
+        if (toks.items[i].kind == PUNCT && toks.items[i].val.equals("}")) {
+            if (inTypeBody && typeDepth == depth) inTypeBody = false;
+            depth--;
+            out.add(toks.items[i].kind, toks.items[i].val, toks.items[i].lineno, toks.items[i].col,
+                    toks.items[i].fname);
+            continue;
+        }
+        if (toks.items[i].kind != IDENT) {
+            out.add(toks.items[i].kind, toks.items[i].val, toks.items[i].lineno, toks.items[i].col,
+                    toks.items[i].fname);
+            continue;
+        }
+        // `x.name`: a name after a dot belongs to a value, not to a package
+        bool afterDot = i > 0 && toks.items[i - 1].kind == PUNCT && toks.items[i - 1].val.exists() &&
+                        toks.items[i - 1].val.equals(".");
+        if (afterDot) {
+            out.add(IDENT, toks.items[i].val, toks.items[i].lineno, toks.items[i].col, toks.items[i].fname);
+            continue;
+        }
+        // The header: `package name;` and `import "path" as name;`
+        bool inHeader = false;
+        if (i > 0) {
+            if (toks.items[i - 1].kind == KEYWORD && toks.items[i - 1].val.exists() &&
+                toks.items[i - 1].val.equals("package")) inHeader = true;
+            if (toks.items[i - 1].kind == IDENT && toks.items[i - 1].val.exists() &&
+                toks.items[i - 1].val.equals("as") && i >= 2 &&
+                toks.items[i - 2].kind == STRING) inHeader = true;
+            if (toks.items[i].val.equals("as") && toks.items[i - 1].kind == STRING) inHeader = true;
+        }
+        if (inHeader) {
+            out.add(IDENT, toks.items[i].val, toks.items[i].lineno, toks.items[i].col, toks.items[i].fname);
+            continue;
+        }
+
+        s32 which = fileImports.find(toks.items[i].val);
+        if (which >= 0) {
+            bool dotted = i + 2 < toks.count && toks.items[i + 1].kind == PUNCT &&
+                          toks.items[i + 1].val.exists() && toks.items[i + 1].val.equals(".") &&
+                          toks.items[i + 2].kind == IDENT;
+            if (!dotted) {
+                string loc[] = tokenLoc(toks.items[i].fname, toks.items[i].lineno, toks.items[i].col);
+                defer loc.destroy();
+                string msg[] = $"{loc}: '{toks.items[i].val}' is the name of an imported package; use its declarations as '{toks.items[i].val}.name'";
+                return diag.fail(msg);
+            }
+            string nameText[] = $"{toks.items[i + 2].val}";
+            defer nameText.destroy();
+            if (!packages.items[u32(which)].names.has(nameText)) {
+                string loc2[] = tokenLoc(toks.items[i + 2].fname, toks.items[i + 2].lineno, toks.items[i + 2].col);
+                defer loc2.destroy();
+                string msg2[] = $"{loc2}: package '{toks.items[i].val}' has no '{nameText}'";
+                return diag.fail(msg2);
+            }
+            if (!packages.items[u32(which)].pubNames.has(nameText)) {
+                string loc3[] = tokenLoc(toks.items[i + 2].fname, toks.items[i + 2].lineno, toks.items[i + 2].col);
+                defer loc3.destroy();
+                string msg3[] = $"{loc3}: '{nameText}' is not pub in package '{toks.items[i].val}'";
+                return diag.fail(msg3);
+            }
+            used.add(toks.items[i].val);
+            if (packages.items[u32(which)].plainNames.has(nameText)) {
+                out.add(IDENT, nameText, toks.items[i + 2].lineno, toks.items[i + 2].col, toks.items[i + 2].fname);
+            } else {
+                string internalName[] = packages.items[u32(which)].internal(nameText);
+                out.add(IDENT, internalName, toks.items[i + 2].lineno, toks.items[i + 2].col,
+                        toks.items[i + 2].fname);
+                internalName.destroy();
+            }
+            i = i + 2;
+            continue;
+        }
+
+        if (prefix.len > 0 && own.has(toks.items[i].val) && !plain.has(toks.items[i].val)) {
+            if (inTypeBody && isTypeBodyName(toks, i, depth, typeDepth, interfaceBody)) {
+                out.add(IDENT, toks.items[i].val, toks.items[i].lineno, toks.items[i].col, toks.items[i].fname);
+                continue;
+            }
+            bool labelHere = false;
+            if (i > 0 && toks.items[i - 1].val.exists() &&
+                (toks.items[i - 1].val.equals("{") || toks.items[i - 1].val.equals(",") ||
+                 toks.items[i - 1].val.equals("("))) {
+                labelHere = isLabelToken(toks, i);
+            }
+            if (labelHere) {
+                out.add(IDENT, toks.items[i].val, toks.items[i].lineno, toks.items[i].col, toks.items[i].fname);
+                continue;
+            }
+            string internalOwn[] = $"{prefix}..{toks.items[i].val}";
+            out.add(IDENT, internalOwn, toks.items[i].lineno, toks.items[i].col, toks.items[i].fname);
+            internalOwn.destroy();
+            continue;
+        }
+        out.add(IDENT, toks.items[i].val, toks.items[i].lineno, toks.items[i].col, toks.items[i].fname);
+    }
+    return Err.none;
+}

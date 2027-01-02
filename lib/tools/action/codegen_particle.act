@@ -2453,11 +2453,13 @@ Err CodeGen.genFunc(FuncDecl func) {
     this.locals = LocalSlotList.create();
     this.nextLocal = -4;
     // Each `init` and `teardown` has a label with a number of its own, as
-    // more than one file can declare one
+    // more than one file can declare one, and each package can have one
+    string runPlain[] = baseName(func.name);
+    defer runPlain.destroy();
     bool isRun = !hasRecv && (!func.params.exists() || func.params.count == 0) &&
-                 (func.name.equals("init") || func.name.equals("teardown"));
+                 (runPlain.equals("init") || runPlain.equals("teardown"));
     if (isRun) {
-        string numbered[] = $"{this.curFunc}_{this.runCount}";
+        string numbered[] = $"{runPlain}_{this.runCount}";
         this.runCount++;
         this.curFunc.destroy();
         this.curFunc = numbered;
@@ -2708,10 +2710,12 @@ pub (string[], Err) generateParticleWithDefines(Program prog, ref string defName
             if (rf.receiver.exists() && rf.receiver.len > 0) continue;
             if (rf.params.exists() && rf.params.count > 0) continue;
             if (!rf.body.exists()) continue;
-            if (!rf.name.equals("init") && !rf.name.equals("teardown")) continue;
+            string plain[] = baseName(rf.name);
+            defer plain.destroy();
+            if (!plain.equals("init") && !plain.equals("teardown")) continue;
             // Only `init` runs: the memory of an ordinary program goes with it,
             // so its `teardown` never runs
-            if (rf.name.equals("init")) {
+            if (plain.equals("init")) {
                 string call[] = $"RJUMP   fn_init_{runIndex}, R14";
                 cg.emit(call);
                 call.destroy();

@@ -179,6 +179,57 @@ def main():
             ok = False
         else:
             print("  ok  define_flag (R1=42)")
+    # Packages: a folder of .act files, imported by module path (AT 10.16)
+    proj = os.path.join(work, "pkgproj")
+    geom_dir = os.path.join(proj, "geom")
+    util_dir = os.path.join(proj, "util")
+    os.makedirs(geom_dir, exist_ok=True)
+    os.makedirs(util_dir, exist_ok=True)
+    with open(os.path.join(proj, "action.json"), "w", encoding="ascii") as f:
+        f.write('{\n  "action": {\n    "module": {\n      "name": "example.com/pkgtest"\n    }\n  }\n}\n')
+    with open(os.path.join(geom_dir, "geom.act"), "w", encoding="ascii") as f:
+        f.write("package geom;\n"
+                "\n"
+                "u32 base = 0;\n"
+                "\n"
+                "u32 doubleIt(u32 v) { return v * 2; }\n"
+                "\n"
+                "void init() { base = 21; }\n"
+                "\n"
+                "pub u32 twice(u32 v) { return doubleIt(v); }\n"
+                "\n"
+                "pub u32 total() { return base + twice(1); }\n")
+    with open(os.path.join(util_dir, "util.act"), "w", encoding="ascii") as f:
+        f.write("package util;\n\npub u32 pad() { return 19; }\n")
+    pkg_main = os.path.join(proj, "pkgmain.act")
+    pkg_asm = os.path.join(work, "pkg.asm")
+    pkg_bin = os.path.join(work, "pkg.bin")
+    with open(pkg_main, "w", encoding="ascii") as f:
+        f.write("package main;\n"
+                "\n"
+                'import "example.com/pkgtest/geom" as geo;\n'
+                'import "example.com/pkgtest/util";\n'
+                "\n"
+                "u32 main() { return geo.total() + util.pad(); }\n")
+    r = run([act_bin, pkg_main, "-o", pkg_asm])
+    if r.returncode != 0:
+        print(f"FAIL [packages]: action compile failed:\n{r.stderr}")
+        ok = False
+    else:
+        asm_text = ""
+        with open(pkg_asm, encoding="ascii") as f:
+            asm_text = f.read()
+        r = run([pasm_bin, pkg_asm, "-o", pkg_bin])
+        r2 = run([psim_bin, pkg_bin, "--registers"]) if r.returncode == 0 else r
+        m = re.search(r"\[SIM\] R1 = 0x([0-9A-Fa-f]+)", r2.stdout)
+        if r2.returncode != 0 or not m or int(m.group(1), 16) != 42:
+            print(f"FAIL [packages]: unexpected result:\n{r2.stdout}{r2.stderr}")
+            ok = False
+        elif "geom.." not in asm_text or "util.." not in asm_text:
+            print("FAIL [packages]: the internal package names are not in the assembly")
+            ok = False
+        else:
+            print("  ok  packages (R1=42)")
     # --float hard: the FPU of the core, so psim needs one too
     hf_file = os.path.join(work, "hardfloat_main.act")
     hf_asm = os.path.join(work, "hardfloat.asm")
