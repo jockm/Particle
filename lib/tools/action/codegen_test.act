@@ -1,5 +1,6 @@
 package action;
 
+import "github.com/jockm/Particle/lib/std/fmt";
 import "github.com/jockm/Particle/lib/std/strings";
 import "github.com/jockm/Particle/lib/std/testing";
 
@@ -38,7 +39,7 @@ void testGenerateProgramImage(testing.T t) {
     t.expect(checkProgram(prog, diag).ok(), "check succeeds");
     ref string noExports[] = string.createArray(0);
     defer noExports.destroyArray();
-    (string asmText[], string listed[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, OutProgram, "img",
+    (string asmText[], string listed[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, OutProgram, "img", "",
                                                                        noExports, 0, 1, 0, diag);
     if (listed.exists()) listed.destroy();
     t.expect(ge.ok() && asmText.exists(), "program image codegen succeeds");
@@ -68,7 +69,7 @@ void testGenerateModuleImage(testing.T t) {
     t.expect(checkProgram(prog, diag).ok(), "check succeeds");
     ref string noExports[] = string.createArray(0);
     defer noExports.destroyArray();
-    (string asmText[], string listed[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, OutModule, "mod",
+    (string asmText[], string listed[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, OutModule, "mod", "",
                                                                        noExports, 0, 1, 0, diag);
     if (listed.exists()) listed.destroy();
     t.expect(ge.ok() && asmText.exists(), "module image codegen succeeds");
@@ -97,15 +98,34 @@ void testProgramImageNeedsMain(testing.T t) {
     t.expect(checkProgram(prog, diag).ok(), "check succeeds");
     ref string noExports[] = string.createArray(0);
     defer noExports.destroyArray();
-    (string asmText[], string listed[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, OutProgram, "nomain",
+    (string asmText[], string listed[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, OutProgram, "nomain", "",
                                                                        noExports, 0, 1, 0, diag);
     if (listed.exists()) listed.destroy();
     t.expect(!ge.ok(), "--type program needs a main");
 }
 
-/// Builds an image from `src`, ordered after the exports `previous` lists, and
-/// gives back the assembly and the export names the build would write.
-(string[], string[], Err) imageBuilt(string src, string where, u32 kind, string image, ref string previous[], u32 previousCount) {
+/// Gives a parsed program's bodyless `pub` functions the names the loader gives
+/// a reference package's: its prefix, `..`, then the name.
+void markAsReference(Program prog, string prefix) {
+    if (!prog.decls.exists()) return;
+    for (u32 i : 0..prog.decls.count) {
+        Decl d = prog.decls.get(i);
+        if (!d.exists() || d.kind != FuncDecl) continue;
+        FuncDecl f = d.as(FuncDecl);
+        if (!f.name.exists() || !f.isPub || f.body.exists()) continue;
+        string renamed[] = $"{prefix}..{f.name}";
+        f.name.destroy();
+        f.name = renamed;
+    }
+}
+
+/// Builds an image from `src`, ordered after the exports `previous` lists and
+/// checked against the driver interface `driverRef` names, and gives back the
+/// assembly and the export names the build would write. The source's bodyless
+/// `pub` functions stand for that interface's calls: they are marked with its
+/// prefix, as the loader marks a reference package's names.
+(string[], string[], Err) imageBuilt(string src, string where, u32 kind, string image, string driverRef,
+                                    ref string previous[], u32 previousCount) {
     TokenList toks;
     Diagnostics diag;
     Program prog;
@@ -119,9 +139,10 @@ void testProgramImageNeedsMain(testing.T t) {
     if (te.failed()) return (string.create(0), string.create(0), te);
     Err pe = parse(toks, prog, diag);
     if (pe.failed()) return (string.create(0), string.create(0), pe);
+    if (driverRef.exists() && driverRef.len > 0) markAsReference(prog, driverRef);
     Err ce = checkProgram(prog, diag);
     if (ce.failed()) return (string.create(0), string.create(0), ce);
-    (string out[], string listed[], Err ge) = generateParticleTyped(prog, noNames, noVals, 0, kind, image,
+    (string out[], string listed[], Err ge) = generateParticleTyped(prog, noNames, noVals, 0, kind, image, driverRef,
                                                                     previous, previousCount, 1, 0, diag);
     return (out, listed, ge);
 }
@@ -129,7 +150,7 @@ void testProgramImageNeedsMain(testing.T t) {
 bool imageRefused(string src, string where, u32 kind, string image) {
     ref string noExports[] = string.createArray(0);
     defer noExports.destroyArray();
-    (string asmText[], string listed[], Err ge) = imageBuilt(src, where, kind, image, noExports, 0);
+    (string asmText[], string listed[], Err ge) = imageBuilt(src, where, kind, image, "", noExports, 0);
     if (asmText.exists()) asmText.destroy();
     if (listed.exists()) listed.destroy();
     return !ge.ok();
@@ -162,7 +183,7 @@ void testGenerateLibraryImage(testing.T t) {
     ref string noExports[] = string.createArray(0);
     defer noExports.destroyArray();
     const string src = "pub u32 twice(u32 v) { return v * 2; }\npub u32 add(u32 a, u32 b) { return a + b; }\nu32 helper() { return 1; }\n";
-    (string asmText[], string listed[], Err ge) = imageBuilt(src, "lib.act", OutLibrary, "lib", noExports, 0);
+    (string asmText[], string listed[], Err ge) = imageBuilt(src, "lib.act", OutLibrary, "lib", "", noExports, 0);
     t.expect(ge.ok() && asmText.exists(), "library image codegen succeeds");
     if (ge.ok() && asmText.exists()) {
         t.expect(strings.contains(asmText, ".define PmModuleBuildBase PmWorkerProgramBase"), "the base is the packer's");
@@ -193,7 +214,7 @@ void testLibraryKeepsExportOrder(testing.T t) {
     defer previous.destroyArray();
     defer strings.destroyEach(previous);
     const string src = "pub u32 first() { return 1; }\npub u32 second() { return 2; }\n";
-    (string asmText[], string listed[], Err ge) = imageBuilt(src, "order.act", OutLibrary, "order", previous, 2);
+    (string asmText[], string listed[], Err ge) = imageBuilt(src, "order.act", OutLibrary, "order", "", previous, 2);
     t.expect(ge.ok() && asmText.exists(), "library image codegen succeeds");
     if (ge.ok() && listed.exists()) {
         t.expect(listed.equals("second\nfirst\n"), "the exports keep the order of the .exports file");
@@ -208,7 +229,7 @@ void testLibraryRefusesGoneExport(testing.T t) {
     defer previous.destroyArray();
     defer strings.destroyEach(previous);
     const string src = "pub u32 first() { return 1; }\n";
-    (string asmText[], string listed[], Err ge) = imageBuilt(src, "gone.act", OutLibrary, "gone", previous, 1);
+    (string asmText[], string listed[], Err ge) = imageBuilt(src, "gone.act", OutLibrary, "gone", "", previous, 1);
     t.expect(!ge.ok(), "a listed export that is gone is refused");
     if (asmText.exists()) asmText.destroy();
     if (listed.exists()) listed.destroy();
@@ -232,4 +253,121 @@ void testLibraryRefusesHeap(testing.T t) {
 void testLibraryRefusesStartupWork(testing.T t) {
     const string src = "pub u32 one() { return 1; }\nvoid init() { }\n";
     t.expect(imageRefused(src, "libinit.act", OutLibrary, "libinit"), "--type library refuses an init");
+}
+
+// ------------------------------------------------------------ --type driver
+
+/// The name a test's driver interface has, as the loader marks it.
+const string testDriverRef = "drv";
+
+/// A `--type driver` source: `PmDrvCount` `pub` calls of `(u32 a)`, `c0` to
+/// `c14`, then the bodyless declarations that stand for the driver interface's
+/// calls of the same names. [firstBody] is the body of the first call, and
+/// [extra] is added at the end.
+string[] driverSource(string firstBody, string extra) {
+    strings.Builder src;
+    defer src.destroy();
+    src.put("pub u32 c0");
+    src.put(firstBody);
+    for (u32 i : 1..15) {
+        src.put($"pub u32 c{i}");
+        src.put("(u32 a) { return a; }\n");
+    }
+    for (u32 i : 0..15) {
+        src.put($"pub u32 c{i}");
+        src.put("(u32 a);\n");
+    }
+    if (extra.exists() && extra.len > 0) src.put(extra);
+    return src.take();
+}
+
+/// [imageRefused], checked against a driver interface: the source's bodyless
+/// `pub` functions are the interface's calls.
+bool imageDriverRefused(string src, string where, string image) {
+    ref string noExports[] = string.createArray(0);
+    defer noExports.destroyArray();
+    (string asmText[], string listed[], Err ge) = imageBuilt(src, where, OutDriver, image, testDriverRef, noExports, 0);
+    if (asmText.exists()) asmText.destroy();
+    if (listed.exists()) listed.destroy();
+    return !ge.ok();
+}
+
+void testDriverImage(testing.T t) {
+    ref string noExports[] = string.createArray(0);
+    defer noExports.destroyArray();
+    ref string src[] = driverSource("(u32 a) { return a; }\n", "");
+    defer src.destroy();
+    (string asmText[], string listed[], Err ge) = imageBuilt(src, "drv.act", OutDriver, "drv", testDriverRef, noExports, 0);
+    t.expect(ge.ok() && asmText.exists(), "driver image codegen succeeds");
+    if (ge.ok() && asmText.exists()) {
+        t.expect(strings.contains(asmText, "(--type driver): position-independent"), "the banner says driver");
+        t.expect(strings.contains(asmText, "PmImageFormatVersion, PmKindDriver"), "the kind is driver");
+        t.expect(strings.contains(asmText, "BRA     _PmDispatch"), "the entry branch goes to the dispatcher");
+        t.expect(strings.contains(asmText, "_PmDispatch:"), "it has the dispatcher");
+        t.expect(strings.contains(asmText, "BRA     _fn_c0"), "the first call is the first export");
+        t.expect(strings.contains(asmText, "_PmExports:"), "it has the export table");
+        t.expect(strings.contains(asmText, ".asciz  \"c14\""), "the table names every call");
+        t.expect(!strings.contains(asmText, "_start:"), "a driver has no startup code");
+        t.expect(!strings.contains(asmText, "__heap_ptr"), "a driver has no heap of its own");
+    }
+    if (ge.ok() && listed.exists()) {
+        t.expect(listed.equals("c0\nc1\nc2\nc3\nc4\nc5\nc6\nc7\nc8\nc9\nc10\nc11\nc12\nc13\nc14\n"),
+                 "the exports are the calls, in the interface's order");
+    }
+    if (asmText.exists()) asmText.destroy();
+    if (listed.exists()) listed.destroy();
+}
+
+void testDriverRefusesMissingCall(testing.T t) {
+    // The last call is not a pub function of the driver
+    strings.Builder text;
+    defer text.destroy();
+    text.put("pub u32 c0");
+    text.put("(u32 a) { return a; }\n");
+    for (u32 i : 1..14) {
+        text.put($"pub u32 c{i}");
+        text.put("(u32 a) { return a; }\n");
+    }
+    for (u32 i : 0..15) {
+        text.put($"pub u32 c{i}");
+        text.put("(u32 a);\n");
+    }
+    ref string src[] = text.take();
+    defer src.destroy();
+    ref string noExports[] = string.createArray(0);
+    defer noExports.destroyArray();
+    (string asmText[], string listed[], Err ge) = imageBuilt(src, "drvmiss.act", OutDriver, "drvmiss", testDriverRef,
+                                                             noExports, 0);
+    t.expect(!ge.ok(), "a call the driver has no pub function for is refused");
+    if (asmText.exists()) asmText.destroy();
+    if (listed.exists()) listed.destroy();
+}
+
+void testDriverRefusesOtherPub(testing.T t) {
+    ref string src[] = driverSource("(u32 a) { return a; }\n", "pub u32 other(u32 a) { return a; }\n");
+    defer src.destroy();
+    t.expect(imageDriverRefused(src, "drvother.act", "drvother"), "a driver exports only the interface's calls");
+}
+
+void testDriverRefusesSignature(testing.T t) {
+    ref string src[] = driverSource("(u16 a) { return a; }\n", "");
+    defer src.destroy();
+    t.expect(imageDriverRefused(src, "drvsig.act", "drvsig"), "a call of another signature is refused");
+}
+
+void testDriverRefusesMain(testing.T t) {
+    const string src = "u32 main() { return 1; }\n";
+    t.expect(imageRefused(src, "drvmain.act", OutDriver, "drvmain"), "--type driver refuses a main");
+}
+
+void testDriverRefusesHeap(testing.T t) {
+    ref string src[] = driverSource("(u32 a) { string s[] = \"a\"; return a; }\n", "");
+    defer src.destroy();
+    t.expect(imageDriverRefused(src, "drvheap.act", "drvheap"), "--type driver refuses a heap of its own");
+}
+
+void testDriverRefusesStartupWork(testing.T t) {
+    ref string src[] = driverSource("(u32 a) { return a; }\n", "void init() { }\n");
+    defer src.destroy();
+    t.expect(imageDriverRefused(src, "drvinit.act", "drvinit"), "--type driver refuses an init");
 }

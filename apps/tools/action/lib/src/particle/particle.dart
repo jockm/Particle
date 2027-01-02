@@ -174,10 +174,11 @@ class ParticleAsmBackend extends Backend {
 
   @override
   void genStringAlloc(int dstReg, int capReg) {
-    // Total size = 4 (capacity header) + capacity bytes
+    // Total size = 4 (capacity header) + capacity bytes + 1 (the terminator,
+    // which is written even when the capacity is 0)
     emit('PUSH32  R$capReg', 'Preserve capacity for header');
     emit('LD      R1, R$capReg');
-    emit('ADD     R1, 4', 'Include 4-byte capacity prefix header');
+    emit('ADD     R1, 5', 'Include 4-byte capacity prefix header and terminator');
     emit('RCALL   _rt_alloc_zero', 'Allocate dynamic string (zeroed)');
     _checkAllocation();
     emit('POP32   R2', 'Restore capacity for header');

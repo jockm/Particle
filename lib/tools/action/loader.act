@@ -447,6 +447,17 @@ u32 Loader.reservePackage() {
     return (index, Err.none);
 }
 
+/// Loads the package `ipath` as a reference, named at `loc`: nothing imports
+/// it, but the program is checked against it (`--type driver` and the driver
+/// interface, PM-622). Gives back the prefix its names have.
+pub (string[], Err) Loader.loadReference(string ipath, string loc) {
+    (u32 index, Err e) = this.importPackage(ipath, loc);
+    if (e.failed()) return (strings.copy("", 0, 0), e);
+    string prefix[] = this.packages.items[index].prefix;
+    if (!prefix.exists()) return (strings.copy("", 0, 0), Err.none);
+    return (strings.copy(prefix, 0, prefix.len), Err.none);
+}
+
 /// Gives back the file names a folder gave. The array itself is the caller's.
 void destroyFileList(ref string files[], u32 count) {
     if (!files.exists()) return;
