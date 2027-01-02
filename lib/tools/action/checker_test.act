@@ -136,3 +136,78 @@ void testCheckInitCalled(testing.T t) {
     Err ce = checkProgram(prog, diag);
     t.expect(ce.failed(), "a call of init fails the checker");
 }
+
+void testCheckSelectOk(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "u32 main() { u32@ o = chan.output(2); @u32 i = chan.input(2); o @= 1; u32 got = 0; select { case u32 v = @i: got = v; default: got = 2; } return got; }\n";
+    Err le = tokenize(src, "selok.act", toks, diag);
+    t.expect(le.ok(), "lex succeeds");
+    Err pe = parse(toks, prog, diag);
+    t.expect(pe.ok(), "parse succeeds");
+    Err ce = checkProgram(prog, diag);
+    t.expect(ce.ok(), "a select with a receive case and a default passes the checker");
+}
+
+void testCheckSelectContinue(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "u32 main() { @u32 i = chan.input(2); u32 x = 0; select { case x = @i: continue; } return 0; }\n";
+    Err le = tokenize(src, "selcont.act", toks, diag);
+    t.expect(le.ok(), "lex succeeds");
+    Err pe = parse(toks, prog, diag);
+    t.expect(pe.ok(), "parse succeeds");
+    Err ce = checkProgram(prog, diag);
+    t.expect(ce.failed(), "continue in a select's case fails the checker");
+}
+
+void testCheckSelectGuard(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "u32 main() { @u32 i = chan.input(2); select { case u32 v = @i if (1): v; } return 0; }\n";
+    Err le = tokenize(src, "selguard.act", toks, diag);
+    t.expect(le.ok(), "lex succeeds");
+    Err pe = parse(toks, prog, diag);
+    t.expect(pe.ok(), "parse succeeds");
+    Err ce = checkProgram(prog, diag);
+    t.expect(ce.failed(), "a guard that is not bool fails the checker");
+}
+
+void testCheckSelectDirection(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "u32 main() { u32@ o = chan.output(2); select { case u32 v = @o: v; } return 0; }\n";
+    Err le = tokenize(src, "seldir.act", toks, diag);
+    t.expect(le.ok(), "lex succeeds");
+    Err pe = parse(toks, prog, diag);
+    t.expect(pe.ok(), "parse succeeds");
+    Err ce = checkProgram(prog, diag);
+    t.expect(ce.failed(), "receiving from a sending end fails the checker");
+}
+
+void testCheckSelectElement(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "u32 main() { @u32 i = chan.input(2); select { case string v = @i: return 1; } return 0; }\n";
+    Err le = tokenize(src, "selelem.act", toks, diag);
+    t.expect(le.ok(), "lex succeeds");
+    Err pe = parse(toks, prog, diag);
+    t.expect(pe.ok(), "parse succeeds");
+    Err ce = checkProgram(prog, diag);
+    t.expect(ce.failed(), "a case of the wrong type fails the checker");
+}

@@ -105,7 +105,9 @@ bool isTypeStart(Parser p) {
     if (p.isText(0, "ref") || p.isText(0, "@")) return true;
     Token t = p.cur();
     if (t.exists() && t.kind == TokenKind.KEYWORD && t.val.exists() && isScalarType(t.val)) return true;
-    return false;
+    // A sending end of a user-defined type, `T@ c` (AT 10.16). `x @= v` is a
+    // send: its `@=` is one token, not this `@`.
+    return t.exists() && t.kind == TokenKind.IDENT && p.isText(1, "@");
 }
 
 (TypeRef, Err) Parser.parseType() {
@@ -619,6 +621,10 @@ void Parser.skipArrayBounds() {
         (Stmt body, Err be) = this.parseStmt();
         return (DeferStmt.create(loc: {line: this.curLine(), col: this.curCol()}, isOnError: onErr, body: body), be);
     }
+    if (this.isText(0, "select") && this.isText(1, "{")) {
+        (Stmt sel, Err selErr) = this.parseSelect();
+        return (sel, selErr);
+    }
     if (this.isText(0, "switch")) {
         _ = this.advance();
         Err e = this.expect("(");
@@ -671,7 +677,7 @@ void Parser.skipArrayBounds() {
         return (VerifyStmt.create(loc: {line: this.curLine(), col: this.curCol()}, cond: cond, message: msg), this.expect(";"));
     }
     // Tuple unpacking: (u32 a, u32 b) = call(); or (a, _) = call();
-    if (this.isText(0, "(") && (this.isText(1, "_") || isTypeStart(this) || this.isKind(1, TokenKind.KEYWORD) || (this.isKind(1, TokenKind.IDENT) && (this.isText(2, ",") || this.isKind(2, TokenKind.IDENT))))) {
+    if (this.isText(0, "(") && (this.isText(1, "_") || isTypeStart(this) || this.isKind(1, TokenKind.KEYWORD) || (this.isKind(1, TokenKind.IDENT) && (this.isText(2, ",") || this.isKind(2, TokenKind.IDENT))) || this.isText(1, "@"))) {
         u32 saved = this.pos;
         _ = this.advance();
         TupleTargetList targets = TupleTargetList.create();
@@ -717,6 +723,7 @@ void Parser.skipArrayBounds() {
     // Local variable declaration (scalar, ref, channel, or user-defined type)
     bool userTypeVar = this.isKind(0, TokenKind.IDENT) && this.isKind(1, TokenKind.IDENT);
     if (this.isText(0, "const") || this.isText(0, "volatile") || isTypeStart(this) || userTypeVar) {
+        u32 declPos = this.pos;
         bool isVol = false;
         bool isConst = false;
         if (this.isText(0, "volatile")) { isVol = true; _ = this.advance(); }
@@ -724,37 +731,40 @@ void Parser.skipArrayBounds() {
         (TypeRef ty, Err te) = this.parseType();
         if (te.failed() || !ty.exists()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), te);
         Token nt = this.cur();
-        if (!nt.exists()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected variable name"));
-        if (nt.kind != TokenKind.IDENT || !nt.val.exists()) {
-            return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), this.errorAt(nt, "expected variable name"));
-        }
-        string name[] = strings.copy(nt.val, 0, nt.val.len);
-        _ = this.advance();
-        u32 arrLen = 0;
-        if (this.isText(0, "[") && this.isKind(1, TokenKind.INT)) {
+        // A leading `@` starts both a receiving end's type and `@c`, so a
+        // declaration needs a name after the type; without one, `@c;` is a
+        // statement that drops a message
+        if (!nt.exists() || nt.kind != TokenKind.IDENT || !nt.val.exists()) {
+            this.pos = declPos;
+        } else {
+            string name[] = strings.copy(nt.val, 0, nt.val.len);
             _ = this.advance();
-            Token lt = this.cur();
-            if (lt.exists() && lt.val.exists()) {
-                (u64 mag, _, Err pe) = parseU64Auto(lt.val, this.diag);
-                if (pe.ok()) arrLen = u32(mag);
+            u32 arrLen = 0;
+            if (this.isText(0, "[") && this.isKind(1, TokenKind.INT)) {
+                _ = this.advance();
+                Token lt = this.cur();
+                if (lt.exists() && lt.val.exists()) {
+                    (u64 mag, _, Err pe) = parseU64Auto(lt.val, this.diag);
+                    if (pe.ok()) arrLen = u32(mag);
+                }
+                _ = this.advance();
+                _ = this.expect("]");
             }
-            _ = this.advance();
-            _ = this.expect("]");
+            // `T x[]` is a heap array, or a heap string for `string x[]`
+            if (this.isText(0, "[") && this.isText(1, "]")) ty.isHeapArray = true;
+            this.skipArrayBounds();
+            bool isRef = ty.isRef;
+            VarDeclStmt node = VarDeclStmt.create(
+                loc: {line: this.curLine(), col: this.curCol()}, isConst: isConst, isVolatile: isVol, isRef: isRef, ty: ty, name: name, arrayLen: arrLen
+            );
+            if (this.isText(0, "=")) {
+                _ = this.advance();
+                (Expr init, Err ie) = this.parseExpr();
+                if (ie.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ie);
+                node.init = init;
+            }
+            return (node, this.expect(";"));
         }
-        // `T x[]` is a heap array, or a heap string for `string x[]`
-        if (this.isText(0, "[") && this.isText(1, "]")) ty.isHeapArray = true;
-        this.skipArrayBounds();
-        bool isRef = ty.isRef;
-        VarDeclStmt node = VarDeclStmt.create(
-            loc: {line: this.curLine(), col: this.curCol()}, isConst: isConst, isVolatile: isVol, isRef: isRef, ty: ty, name: name, arrayLen: arrLen
-        );
-        if (this.isText(0, "=")) {
-            _ = this.advance();
-            (Expr init, Err ie) = this.parseExpr();
-            if (ie.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ie);
-            node.init = init;
-        }
-        return (node, this.expect(";"));
     }
     // Expression statement, x++; / x--;, or c @= x;
     (Expr expr, Err ee) = this.parseExpr();
@@ -776,6 +786,178 @@ void Parser.skipArrayBounds() {
         return (ChanSendStmt.create(loc: {line: this.curLine(), col: this.curCol()}, chan: expr, value: val), this.expect(";"));
     }
     return (ExprStmt.create(loc: {line: this.curLine(), col: this.curCol()}, expr: expr), this.expect(";"));
+}
+
+// ------------------------------------------------------------------ select
+
+/// A select case's `c` of `= @c` / `@c`: the end's name
+(Expr, Err) Parser.parseSelectChan() {
+    Token t = this.cur();
+    if (!t.exists() || t.kind != TokenKind.IDENT || !t.val.exists()) {
+        string msg[] = "expected a channel end's name";
+        Err e = this.diag.fail(msg);
+        msg.destroy();
+        return (IdentExpr.create(loc: {line: this.curLine(), col: this.curCol()}, name: strings.copy("", 0, 0)), e);
+    }
+    string name[] = strings.copy(t.val, 0, t.val.len);
+    Loc loc = {line: this.curLine(), col: this.curCol()};
+    _ = this.advance();
+    return (IdentExpr.create(loc: {line: loc.line, col: loc.col}, name: name), Err.none);
+}
+
+/// A select case's statements: up to the next case, default, or the end
+(Stmt, Err) Parser.parseSelectBody() {
+    Loc loc = this.loc();
+    StmtList stmts = StmtList.create();
+    while (!this.atEnd() && !this.isText(0, "case") && !this.isText(0, "default") && !this.isText(0, "}")) {
+        (Stmt s, Err se) = this.parseStmt();
+        if (se.failed()) return (BlockStmt.create(loc: {line: loc.line, col: loc.col}, stmts: stmts), se);
+        stmts.add(s);
+    }
+    return (BlockStmt.create(loc: {line: loc.line, col: loc.col}, stmts: stmts), Err.none);
+}
+
+/// `select { case x = @c: ... }` (CSP layer 2, AT 10.16): wait until one of
+/// its cases can go ahead, do that one, and run its body
+(Stmt, Err) Parser.parseSelect() {
+    Loc loc = this.loc();
+    string badCase[] = "a select holds cases ('case x = @c:', 'case c @= v:') and a default";
+    string badOp[] = "a select case receives or sends: 'case x = @c:', 'case u32 x = @c:' or 'case c @= v:'";
+    Token st = this.cur();
+    _ = this.advance();
+    Err e = this.expect("{");
+    if (e.failed()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), e);
+    SelectCaseList cases = SelectCaseList.create();
+    ref Stmt defaultBody;
+    bool hasDefault = false;
+    while (!this.atEnd() && !this.isText(0, "}")) {
+        if (this.isText(0, "default")) {
+            Token dt = this.cur();
+            _ = this.advance();
+            if (hasDefault) {
+                string msg[] = "a select has one default";
+                if (dt.exists()) {
+                    Err de = this.errorAt(dt, msg);
+                    msg.destroy();
+                    return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), de);
+                }
+                Err de = this.diag.fail(msg);
+                msg.destroy();
+                return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), de);
+            }
+            hasDefault = true;
+            Err ce = this.expect(":");
+            if (ce.failed()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), ce);
+            (Stmt db, Err dbe) = this.parseSelectBody();
+            if (dbe.failed()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), dbe);
+            defaultBody = db;
+            continue;
+        }
+        if (!this.isText(0, "case")) {
+            Token bt = this.cur();
+            if (!bt.exists()) {
+                Err te = this.diag.fail(badCase);
+                return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), te);
+            }
+            Err be = this.errorAt(bt, badCase);
+            return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), be);
+        }
+        _ = this.advance();
+        Loc cloc = this.loc();
+        SelectCase sc = SelectCase.create(loc: {line: cloc.line, col: cloc.col});
+        // `case T x = @c:` is the only form whose first token is a type
+        bool typed = false;
+        if (this.isText(0, "@")) typed = this.isKind(1, TokenKind.IDENT) && this.isKind(2, TokenKind.IDENT);
+        else typed = isTypeStart(this) || (this.isKind(0, TokenKind.IDENT) && this.isKind(1, TokenKind.IDENT));
+        if (typed) {
+            (TypeRef tty, Err tte) = this.parseType();
+            if (tte.failed() || !tty.exists()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), tte);
+            Token nt = this.cur();
+            if (!nt.exists() || nt.kind != TokenKind.IDENT || !nt.val.exists()) {
+                string nmsg[] = "expected the case's variable name";
+                Err ne = this.diag.fail(nmsg);
+                nmsg.destroy();
+                return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), ne);
+            }
+            sc.declTy = tty;
+            sc.declName = strings.copy(nt.val, 0, nt.val.len);
+            _ = this.advance();
+            Err ae = this.expect("=");
+            if (ae.failed()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), ae);
+            ae = this.expect("@");
+            if (ae.failed()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), ae);
+            (Expr cht, Err chte) = this.parseSelectChan();
+            if (chte.failed()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), chte);
+            sc.chan = cht;
+        } else if (this.isText(0, "@")) {
+            _ = this.advance();
+            (Expr cht, Err chte) = this.parseSelectChan();
+            if (chte.failed()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), chte);
+            sc.chan = cht;
+        } else {
+            (Expr left, Err le) = this.parseExpr();
+            if (le.failed()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), le);
+            bool found = false;
+            if (this.isKind(0, TokenKind.CHAN_SEND)) {
+                _ = this.advance();
+                (Expr msg, Err me) = this.parseExpr();
+                if (me.failed()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), me);
+                sc.isSend = true;
+                sc.chan = left;
+                sc.value = msg;
+                found = true;
+            } else if (left.exists() && left.kind == AssignExpr) {
+                AssignExpr a = left.as(AssignExpr);
+                if (a.value.exists() && a.value.kind == ChanRecvExpr) {
+                    ChanRecvExpr cr = a.value.as(ChanRecvExpr);
+                    sc.chan = cr.chan;
+                    sc.value = a.target;
+                    found = true;
+                }
+            } else if (left.exists() && left.kind == ChanRecvExpr) {
+                ChanRecvExpr cr = left.as(ChanRecvExpr);
+                sc.chan = cr.chan;
+                found = true;
+            }
+            if (!found) {
+                Token bt = this.cur();
+                if (!bt.exists()) {
+                    Err te = this.diag.fail(badOp);
+                    return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), te);
+                }
+                Err be = this.errorAt(bt, badOp);
+                return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), be);
+            }
+        }
+        if (this.isText(0, "if")) {
+            _ = this.advance();
+            Err ge = this.expect("(");
+            if (ge.failed()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), ge);
+            (Expr g, Err gerr) = this.parseExpr();
+            if (gerr.failed()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), gerr);
+            ge = this.expect(")");
+            if (ge.failed()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), ge);
+            sc.guard = g;
+        }
+        Err ce2 = this.expect(":");
+        if (ce2.failed()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), ce2);
+        (Stmt body, Err be2) = this.parseSelectBody();
+        if (be2.failed()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), be2);
+        sc.body = body;
+        cases.add(sc);
+    }
+    Err ee = this.expect("}");
+    if (ee.failed()) return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), ee);
+    if (cases.count == 0) {
+        string emsg[] = "a select needs at least one case";
+        Err ne = this.diag.fail(emsg);
+        if (st.exists()) ne = this.errorAt(st, emsg);
+        emsg.destroy();
+        return (EmptyStmt.create(loc: {line: loc.line, col: loc.col}), ne);
+    }
+    SelectStmt node = SelectStmt.create(loc: {line: loc.line, col: loc.col}, cases: cases);
+    if (defaultBody.exists()) node.defaultBody = defaultBody;
+    return (node, Err.none);
 }
 
 // ------------------------------------------------- top-level declarations

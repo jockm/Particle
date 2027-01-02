@@ -20,7 +20,9 @@ Add packages, modules, ParticleMan's `--type` builds and CSP channels to `lib/to
 - [x] Add `--type driver`: the driver interface loaded as a `reference` package, `PmDrvCount`, the signature keys, the kind, the export table and the `.exports` file
 - [x] Add trap handlers: `trap(N) name() { ... }` in `ast.act`, `parser.act` and `checker.act` (`SymKind.HANDLER`); the bare program's vector table at 0x100, a program's `_PmHandlers` table and the zero page write, and the `XCHGMOST` exit a handler returns with
 - [x] Add `--type os` to `codegen_particle.act`: the boot-point header, `CPUINFO R15` for the stack, the start work, main between keeping StubOS's vectors and putting them back, and `_PmOsVectors`/`_PmLoaderVectors`
-- [ ] Add CSP channels to `codegen_particle.act`: sending, receiving and waiting
+- [x] Add CSP channels (layer 1) to `codegen_particle.act`: ends, `c @= v`, `@c` and `@c;`, `count`, `ready`, `trySend`, `tryRecv`, records as several words, and the wait for room or for a message
+- [x] Add `select` (layer 2) to `ast.act`, `parser.act`, `checker.act` and `codegen_particle.act`: the cases' operations, guards, `default`, `break` leaving the select and the round robin word
+- [ ] CSP layers 3 to 5: `chan.create()`, `process`, `network`, `spawn` (the port refuses them by name for now)
 - [x] Add a packages case to `port_test.py`: a module with two packages, an alias, a package `init`, and the internal names in the assembly
 - [x] Add modules cases to `port_test.py`: a `path` requirement, the cache with `--fetch`, the higher of two versions chosen, `--vendor`, `--verify`, a changed vendored file, and two major versions refused
 
@@ -34,4 +36,8 @@ Add packages, modules, ParticleMan's `--type` builds and CSP channels to `lib/to
 - `codegen_test.act` holds full compiles: the package's test program needs more than psim's 2 MB, so `test-port-action` gives it `--stack-top 0x400000`.
 - Not taken from the Dart yet, kept here so they are not lost: the "import '...' is not used" warning (the port's Diagnostics carries errors only), the check that a `pub` declaration uses no name that is not `pub`, overloads in a `.exports` file (a line with `(` is refused by name), and telling the library's own source from its imported files (the port's `Loc` has no file name).
 - Only `path` and `version` requirements are checked end-to-end; `git` and `commit` requirements need the network, so they are unverified.
-- The merge of AT 10.14, AT 10.15 and the `--type` work into `main` comes after the tests (the user's step).
+- CSP layer 1 and layer 2 are in the working tree and pass both targets and `test-port-action`: 19 new cases in `port_test.py` (`chan_*`, `select_*`) and 10 refusals, 7 new tests in `checker_test.act` and `codegen_test.act`.
+- A channel is 256 words deep (`FIFO.STAT` bit 1 is full, bits 16:8 the count). `count()` is the words held divided by the message's words, so a record channel counts messages. `ready()` asks for room for the whole message on a sending end, and a message on a receiving end. Nothing else is on the FIFO: the try operations read `FIFO.STAT` and then do the read or the write.
+- A `select` evaluates its guards once, then polls its cases from its round robin word, `g___selnext_N`, so the case after the one chosen goes first next time. `break` in a case leaves the select (`checker.act` refuses `continue` there, as the Dart does). `L_lbrk_` is the name the label is given, because that is the name `break` jumps to.
+- Not taken yet: the port has no `writeFifo`, `readFifo`, `poke8`, `peek8` or `osCall`, so `apps/act/csp/l1_boss.act` cannot be built end to end here, and there is nothing that runs two cores at once to show a blocking send and a blocking receive meeting.
+- The merge of AT 10.14, AT 10.15, the `--type` work and the CSP work into `main` comes after the tests (the user's step).

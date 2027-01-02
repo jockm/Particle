@@ -103,6 +103,20 @@ pub type ForEachStmt {
 }
 pub type SwitchStmt { pub Loc loc; pub ref Expr subject; pub ref Stmt body; }
 pub type CaseLabelStmt { pub Loc loc; pub ref Expr value; pub bool isDefault; pub string typeName[]; pub string bindName[]; }
+// `select` (CSP layer 2): wait until one of its cases' channel operations can
+// go ahead, do that one, and run its body
+pub type SelectCase {
+    pub Loc loc;
+    pub bool isSend;
+    pub ref Expr chan;
+    pub ref Expr value;     // a send's message, or where a receive puts it
+    pub ref TypeRef declTy; // `case T x = @c`'s type, or null
+    pub string declName[];  // ... and its name, or ""
+    pub ref Expr guard;     // `if (cond)`, or null
+    pub ref Stmt body;
+}
+pub type SelectCaseList = [T = SelectCase] collections.List;
+pub type SelectStmt { pub Loc loc; pub ref SelectCaseList cases; pub ref Stmt defaultBody; }
 pub type ReturnStmt { pub Loc loc; pub ref ExprList values; }
 pub type BreakStmt { pub Loc loc; }
 pub type ContinueStmt { pub Loc loc; }
