@@ -107,6 +107,13 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] The documents' check at the end of phase 8 (PM-761; 1 Jan 2027).
   - [x] Phase 9: `pbuild` and `action build` in Action (`lib/tools/build`, `apps/action_tools/pbuild`, `action.json` builds), and dynamic libraries in `action_llvm` (macOS and Linux); tested on the Mac (1 Jan 2027).
   - [ ] (ACTIVE.md) Phase 10: the `action` compiler in Action (front end, Particle back end, modules; bootstrap). `pasm_lint`, `pasm`, `psim` and the compiler include the FPU: `F0`-`F15`, `--fpu32`, `--float` (AT 6.2b).
+    - [x] AT 10.1 to AT 10.7: the diagnostics and the lexer, the AST and the parser, the checker, the Particle code generator, `for`, `break` and `continue`, `switch` and compound assignment, `defer` and character literals; each tested on the Mac.
+    - [x] AT 10.8 to AT 10.11: arrays, string literals and structs; enums, `const`, `sizeof` and inline `asm`; several files and recursion; `-D`, `-I` and file imports; each tested on the Mac.
+    - [x] AT 10.12 to AT 10.15: the heap, `create`, `exists`, `unset`, `destroy` and bounds checks; tuples; methods and `this`; `u64`, `s64`, `f32`, `init` and global strings; each tested on the Mac.
+    - [x] AT 10.16, the first part: packages; modules (`action.json`, the cache, `vendor`); `--type bare`, `program`, `module`, `library`, `driver` and `os`; trap handlers; CSP layer 1 (channels) and layer 2 (`select`); tested on the Mac (2 Jan 2027).
+    - [ ] AT 10.16, the rest: CSP layers 3 to 5, which are `chan.create()`, `process`, `network` and `spawn`. The port refuses them, and it has no `writeFifo`, `readFifo` or `osCall`, so `apps/act/csp/l1_boss.act` cannot be built end to end there yet.
+    - [ ] AT 10.17: the debug information, the command's subcommands, and optimisation passes.
+    - [ ] AT 10.18: the whole corpus checked, then the compiler building itself on the host and under ParticleMan (psim, with large workers). That is what ends phase 10 (road_to_action_tools.md, 9).
   - [ ] Phase 11, later: the LLVM back end, the language servers, `action fmt` and `action doc`.
   - [ ] **Last, before this road is archived: remind the user** (asked for on 29 December 2026) that `os.run` needs flags, and that the libraries' API probably has to grow in other places. Go through them together then. Also the shortest text of an `f32`, for `{f}`, and `f32` in `json`. And make a roadmap for what ParticleMan lacks, from [the list](ParticleMan/missing.md) (asked for on 30 December 2026).
 
