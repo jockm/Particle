@@ -114,7 +114,7 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [ ] AT 10.16, the rest: CSP layers 3 to 5, which are `chan.create()`, `process`, `network` and `spawn`. The port refuses them, and it has no `writeFifo`, `readFifo` or `osCall`, so `apps/act/csp/l1_boss.act` cannot be built end to end there yet.
     - [ ] AT 10.17: the debug information, the command's subcommands, and optimisation passes.
     - [ ] AT 10.18: the whole corpus checked, then the compiler building itself on the host and under ParticleMan (psim, with large workers). That is what ends phase 10 (road_to_action_tools.md, 9).
-  - [ ] Phase 11, later: the LLVM back end, the language servers, `action fmt` and `action doc`.
+  - [ ] Phase 11, later: the LLVM back end, `action fmt` and `action doc`, then the language servers, `action_lsp` and `pasm_lsp`, ported from their Dart versions in `apps/tools` (3,408 and 1,584 lines; road_to_action_tools.md, 7.6). They come last and are optional, but the Dart `action` cannot be removed until `action_lsp` exists in Action (section 7.5). `pasm_lsp` is built on `pasm_lint` and `pasm`, so it waits on those ports or takes its own copy.
   - [ ] **Last, before this road is archived: remind the user** (asked for on 29 December 2026) that `os.run` needs flags, and that the libraries' API probably has to grow in other places. Go through them together then. Also the shortest text of an `f32`, for `{f}`, and `f32` in `json`. And make a roadmap for what ParticleMan lacks, from [the list](ParticleMan/missing.md) (asked for on 30 December 2026).
 
 ## Phase 12 backlog: hardware, after the software
