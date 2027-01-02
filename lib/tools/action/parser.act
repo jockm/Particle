@@ -803,6 +803,69 @@ void Parser.skipArrayBounds() {
         else break;
     }
 
+    // `trap(N) name() { ... }`: a function run when trap N is taken. It has no
+    // return value, takes no arguments (the empty `()` is required) and must
+    // have a body (AT 10.16)
+    if (this.isText(0, "trap") && this.isText(1, "(")) {
+        Token trapTok = this.cur();
+        if (!trapTok.exists()) return (PackageDecl.create(loc: {line: loc.line, col: loc.col}), this.diag.fail("expected a trap handler's 'trap(N)'"));
+        if (isPub) {
+            string msg[] = "a trap handler cannot be 'pub': it runs only as a trap";
+            return (PackageDecl.create(loc: {line: loc.line, col: loc.col}), this.errorAt(trapTok, msg));
+        }
+        if (isInline || isVol || isStatic || isExtern || isAsm) {
+            string which[16] = "inline";
+            if (isVol) which = "volatile";
+            if (isStatic) which = "static";
+            if (isExtern) which = "extern";
+            if (isAsm) which = "asm";
+            string msg[] = $"a trap handler cannot be '{which}'";
+            return (PackageDecl.create(loc: {line: loc.line, col: loc.col}), this.errorAt(trapTok, msg));
+        }
+        _ = this.advance(); // trap
+        _ = this.advance(); // (
+        (Expr trapNum, Err ne) = this.parseExpr();
+        if (ne.failed()) return (PackageDecl.create(loc: {line: loc.line, col: loc.col}), ne);
+        if (!trapNum.exists()) return (PackageDecl.create(loc: {line: loc.line, col: loc.col}), this.diag.fail("expected a trap number"));
+        Err ce = this.expect(")");
+        if (ce.failed()) return (PackageDecl.create(loc: {line: loc.line, col: loc.col}), ce);
+        Token nt = this.cur();
+        if (!nt.exists()) return (PackageDecl.create(loc: {line: loc.line, col: loc.col}), this.diag.fail("expected the handler's name after 'trap(N)'"));
+        if (nt.kind != TokenKind.IDENT && nt.kind != TokenKind.KEYWORD) {
+            return (PackageDecl.create(loc: {line: loc.line, col: loc.col}), this.errorAt(nt, "expected the handler's name after 'trap(N)'"));
+        }
+        if (!nt.val.exists()) return (PackageDecl.create(loc: {line: loc.line, col: loc.col}), this.errorAt(nt, "expected the handler's name after 'trap(N)'"));
+        string hname[] = strings.copy(nt.val, 0, nt.val.len);
+        _ = this.advance();
+        strings.Builder hb;
+        defer hb.destroy();
+        hb.put("a trap handler is written 'trap(N) ");
+        hb.put(hname);
+        hb.put("() { ... }'");
+        string how[] = hb.take();
+        if (!this.isText(0, "(")) return (PackageDecl.create(loc: {line: loc.line, col: loc.col}), this.errorAt(this.cur(), how));
+        _ = this.advance();
+        if (!this.isText(0, ")")) {
+            string msg[] = $"trap handler '{hname}' cannot take arguments";
+            return (PackageDecl.create(loc: {line: loc.line, col: loc.col}), this.errorAt(this.cur(), msg));
+        }
+        _ = this.advance();
+        if (!this.isText(0, "{")) {
+            string msg[] = $"trap handler '{hname}' needs a body";
+            return (PackageDecl.create(loc: {line: loc.line, col: loc.col}), this.errorAt(this.cur(), msg));
+        }
+        (Stmt hbody, Err be) = this.parseBlock();
+        if (be.failed()) return (PackageDecl.create(loc: {line: loc.line, col: loc.col}), be);
+        FuncDecl handler = FuncDecl.create(
+            loc: {line: loc.line, col: loc.col}, isPub: false, isStatic: false, isInline: false,
+            isExtern: false, isAsm: false, retTy: TypeRef.create(name: strings.copy("void", 0, 4)),
+            name: hname, receiver: strings.copy("", 0, 0), params: ParamList.create()
+        );
+        handler.body = hbody;
+        handler.trapExpr = trapNum;
+        return (handler, Err.none);
+    }
+
     if (this.isText(0, "import")) {
         _ = this.advance();
         Token pt = this.cur();

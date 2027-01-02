@@ -132,6 +132,19 @@ void ExportEntry.destroy() {
 
 type ExportList = [T = ExportEntry] collections.List;
 
+/// A trap handler: the vector it runs for, and the function that has its body
+/// (`trap(N) name() { ... }`, AT 10.16).
+type TrapHandler {
+    u32 vector;
+    string name[];
+}
+
+void TrapHandler.destroy() {
+    if (this.name.exists()) this.name.destroy();
+}
+
+type TrapHandlerList = [T = TrapHandler] collections.List;
+
 type CodeGen {
     strings.Builder out;
     strings.Builder data;
@@ -158,6 +171,8 @@ type CodeGen {
     u32 stackTop;
     string imageName[];
     ref ExportList exports;
+    /// The trap handlers, one for each vector a `trap(N) name()` binds
+    ref TrapHandlerList handlers;
     u32 libMajor;
     u32 libMinor;
     ref Diagnostics diag;
@@ -170,17 +185,27 @@ pub bool hardFloat = false;
 /// What `--type` makes (SPEC.md, 7.1): nothing of ParticleMan's (`bare`, the
 /// default), a ParticleMan program for the worker stub, a ParticleMan module
 /// that loads anywhere, a ParticleMan library that is called through its
-/// dispatcher, or a driver, which is a library that exports the driver
-/// interface's calls.
+/// dispatcher, a driver, which is a library that exports the driver
+/// interface's calls, or the OS (PARTICLE.OS, which StubOS loads at
+/// PmBootPoint).
 pub const u32 OutBare = 0;
 pub const u32 OutProgram = 1;
 pub const u32 OutModule = 2;
 pub const u32 OutLibrary = 3;
 pub const u32 OutDriver = 4;
+pub const u32 OutOs = 5;
 
 /// PmDrvCount (lib/particleman/abi/abi.inc): how many calls the driver
 /// interface declares, and so how many exports a driver has.
 const u32 pmDrvCount = 15;
+
+/// PmVectorFirstFree and PmVectorLastFree (lib/particleman/abi/abi.inc): the
+/// vectors a program may bind a trap handler to; the worker stub owns the
+/// others.
+const u32 pmVectorFirstFree = 5;
+const u32 pmVectorLastFree = 13;
+/// The bytes between one vector and the next (abi.inc's PmVectorStride)
+const u32 pmVectorStride = 16;
 
 /// The kind an `--type NAME` names: [OutBare] when the port does not make it,
 /// and `known` says whether the name was one of the kinds at all.
@@ -190,7 +215,8 @@ pub (u32, bool) outputKindOf(string name) {
     if (name.equals("module")) return (OutModule, true);
     if (name.equals("library")) return (OutLibrary, true);
     if (name.equals("driver")) return (OutDriver, true);
-    if (name.equals("monitor") || name.equals("os")) return (OutBare, true);
+    if (name.equals("os")) return (OutOs, true);
+    if (name.equals("monitor")) return (OutBare, true);
     return (OutBare, false);
 }
 
@@ -211,12 +237,13 @@ pub string[] driverInterfaceShown() {
     return shown;
 }
 
-/// What a kind's images are called in messages: "library", "driver".
+/// What a kind's images are called in messages: "library", "driver", "os".
 string[] kindWord(u32 kind) {
     if (kind == OutProgram) return strings.copy("program", 0, 7);
     if (kind == OutModule) return strings.copy("module", 0, 6);
     if (kind == OutDriver) return strings.copy("driver", 0, 6);
     if (kind == OutLibrary) return strings.copy("library", 0, 7);
+    if (kind == OutOs) return strings.copy("os", 0, 2);
     return strings.copy("bare", 0, 4);
 }
 
@@ -244,6 +271,7 @@ void CodeGen.start(Diagnostics diag) {
     this.stackTop = 0x00010000;
     this.imageName = strings.copy("program", 0, 7);
     this.exports = ExportList.create();
+    this.handlers = TrapHandlerList.create();
     this.libMajor = 1;
     this.libMinor = 0;
     this.diag = diag;
@@ -264,6 +292,7 @@ void CodeGen.destroy() {
     if (this.curRet.exists()) this.curRet.destroy();
     if (this.imageName.exists()) this.imageName.destroy();
     if (this.exports.exists()) this.exports.destroy();
+    if (this.handlers.exists()) this.handlers.destroy();
 }
 
 (u32, bool) CodeGen.findConst(string name) {
@@ -2565,8 +2594,12 @@ Err CodeGen.genFunc(FuncDecl func) {
     string fl[] = $"fn_{this.curFunc}";
     this.emitLabel(fl);
     fl.destroy();
+    // A trap handler is entered by a jump from its vector: there is no return
+    // address to keep (the trap's is in the shadow R14, which FAST_EXIT_TRAP
+    // brings back), so it saves R10 alone (AT 10.16)
+    bool isHandler = func.trapExpr.exists();
     // Prologue: save R10 and R14, set R10 = SP, allocate locals
-    this.emit("PUSH32  R14");
+    if (!isHandler) this.emit("PUSH32  R14");
     this.emit("PUSH32  R10");
     this.emitCopy("R10", "R15");
     this.emitAddSp(0 - frameBytes);
@@ -2607,8 +2640,13 @@ Err CodeGen.genFunc(FuncDecl func) {
     // Epilogue
     this.emitCopy("R15", "R10");
     this.emit("POP32   R10");
-    this.emit("POP32   R14");
-    this.emit("RRET");
+    if (isHandler) {
+        this.emit("XCHGMOST                            ; The program's registers, R14's return PC with them");
+        this.emit("JMP     R14, R0                     ; Return from the trap");
+    } else {
+        this.emit("POP32   R14");
+        this.emit("RRET");
+    }
     return Err.none;
 }
 
@@ -2667,6 +2705,11 @@ Err checkOutputKind(Program prog, u32 kind, Diagnostics diag) {
             string msg[] = "--type program: the program has no 'main'";
             return diag.fail(msg);
         }
+    } else if (kind == OutOs) {
+        if (!hasEntryFunc(prog, "main")) {
+            string msg[] = "--type os: the OS has no 'main'";
+            return diag.fail(msg);
+        }
     } else if (kind == OutModule) {
         if (hasEntryFunc(prog, "main")) {
             string msg[] = "--type module: a module has no 'main'; its entry is 'ModuleMain'";
@@ -2686,6 +2729,92 @@ Err checkOutputKind(Program prog, u32 kind, Diagnostics diag) {
             string msg[] = "--type driver: a driver has no 'main'; it exports its pub functions";
             return diag.fail(msg);
         }
+    }
+    return Err.none;
+}
+
+/// A message about a line of the source, as a checker's is: `line:col: msg`.
+Err CodeGen.failAt(Loc loc, string msg) {
+    string full[] = $"{loc.line}:{loc.col}: {msg}";
+    defer full.destroy();
+    return this.diag.fail(full);
+}
+
+/// The trap a handler's `trap(N)` names: an integer, or the name of a constant
+/// (an enum member, a `const` global or a -D define).
+(u32, bool) CodeGen.trapNumber(Expr e) {
+    if (!e.exists()) return (0, false);
+    if (e.kind == IntLitExpr) {
+        IntLitExpr il = e.as(IntLitExpr);
+        if (!il.raw.exists()) return (0, false);
+        (u64 mag, bool neg, Err pe) = parseU64Auto(il.raw, this.diag);
+        if (!pe.ok()) return (0, false);
+        u32 v = u32(mag);
+        if (neg) v = 0 - v;
+        return (v, true);
+    }
+    if (e.kind == IdentExpr) {
+        IdentExpr id = e.as(IdentExpr);
+        if (!id.name.exists()) return (0, false);
+        (u32 cv, bool isConst) = this.findConst(id.name);
+        return (cv, isConst);
+    }
+    if (e.kind == FieldExpr) {
+        FieldExpr fe = e.as(FieldExpr);
+        if (!fe.base.exists() || !fe.field.exists()) return (0, false);
+        if (fe.base.kind != IdentExpr) return (0, false);
+        IdentExpr id = fe.base.as(IdentExpr);
+        if (!id.name.exists()) return (0, false);
+        string qual[] = $"{id.name}.{fe.field}";
+        defer qual.destroy();
+        (u32 qv, bool qIsConst) = this.findConst(qual);
+        return (qv, qIsConst);
+    }
+    return (0, false);
+}
+
+/// The trap handlers of the program, by vector: `trap(N) name() { ... }` binds
+/// vector N to the function `name` (AT 10.16). A module, a library and a
+/// driver have none, since the vectors belong to their host.
+Err CodeGen.collectHandlers(Program prog, u32 kind) {
+    if (!prog.decls.exists()) return Err.none;
+    bool isPic = kind == OutModule || kind == OutLibrary || kind == OutDriver;
+    for (u32 i : 0..prog.decls.count) {
+        Decl d = prog.decls.get(i);
+        if (!d.exists() || d.kind != FuncDecl) continue;
+        FuncDecl f = d.as(FuncDecl);
+        if (!f.trapExpr.exists() || !f.name.exists()) continue;
+        if (isPic) {
+            string what[] = kindWord(kind);
+            defer what.destroy();
+            string msg[] = $"--type {what}: a {what} has no trap handlers: the vectors belong to its host";
+            return this.failAt(f.loc, msg);
+        }
+        (u32 vector, bool isNum) = this.trapNumber(f.trapExpr);
+        if (!isNum) {
+            string msg[] = $"'{f.name}': the trap number must be a constant";
+            return this.failAt(f.loc, msg);
+        }
+        if (vector > 15) {
+            string msg[] = $"'{f.name}': trap {vector} is out of range (0-15)";
+            return this.failAt(f.loc, msg);
+        }
+        if (vector == 0) {
+            string msg[] = $"'{f.name}': binding trap 0 (reset) is not supported yet; vector 0 runs the startup code";
+            return this.failAt(f.loc, msg);
+        }
+        if (kind == OutProgram && (vector < pmVectorFirstFree || vector > pmVectorLastFree)) {
+            string msg[] = $"--type program: '{f.name}' is bound to vector {vector}; a program has vectors {pmVectorFirstFree} to {pmVectorLastFree}, and the others are the worker stub's";
+            return this.failAt(f.loc, msg);
+        }
+        for (u32 k : 0..this.handlers.count) {
+            TrapHandler other = this.handlers.get(k);
+            if (other.exists() && other.vector == vector && other.name.exists()) {
+                string msg[] = $"trap {vector} is bound to both '{other.name}' and '{f.name}'";
+                return this.failAt(f.loc, msg);
+            }
+        }
+        this.handlers.add(TrapHandler.create(vector: vector, name: strings.copy(f.name, 0, f.name.len)));
     }
     return Err.none;
 }
@@ -2960,12 +3089,15 @@ void CodeGen.emitHeaderLine(string text, string note) {
 void CodeGen.emitImageHeader(u32 kind, string entry) {
     bool isProgram = kind == OutProgram;
     bool isLibrary = kind == OutLibrary;
+    bool isOs = kind == OutOs;
     // A library and a driver are both called through their dispatcher, and
     // both have an export table and a version
     bool hasExports = isLibrary || kind == OutDriver;
     this.out.put("; ------------------------------------------------------------------------------\n");
     if (isProgram) {
         this.out.put("; ParticleMan program image (--type program): the header, then the startup code\n");
+    } else if (isOs) {
+        this.out.put("; PARTICLE.OS (--type os): the header, then the startup code\n");
     } else if (isLibrary) {
         this.out.put("; ParticleMan library image (--type library): position-independent, called through its dispatcher\n");
     } else if (kind == OutDriver) {
@@ -2976,6 +3108,8 @@ void CodeGen.emitImageHeader(u32 kind, string entry) {
     this.out.put("; ------------------------------------------------------------------------------\n");
     if (isProgram) {
         this.out.put(".org    PmWorkerProgramBase\n");
+    } else if (isOs) {
+        this.out.put(".org    PmBootPoint\n");
     } else {
         // The code is assembled at a base the packer chooses; it relocates it
         this.out.put(".ifndef PmModuleBuildBase\n");
@@ -2994,6 +3128,8 @@ void CodeGen.emitImageHeader(u32 kind, string entry) {
         this.emitHeaderLine("    .half   PmImageFormatVersion, PmKindLibrary", "FormatVersion, Kind");
     } else if (kind == OutDriver) {
         this.emitHeaderLine("    .half   PmImageFormatVersion, PmKindDriver", "FormatVersion, Kind");
+    } else if (isOs) {
+        this.emitHeaderLine("    .half   PmImageFormatVersion, PmKindOs", "FormatVersion, Kind");
     } else {
         this.emitHeaderLine("    .half   PmImageFormatVersion, PmKindMiniProgram", "FormatVersion, Kind");
     }
@@ -3004,6 +3140,10 @@ void CodeGen.emitImageHeader(u32 kind, string entry) {
         this.emitHeaderLine("    .word   __bss_bytes", "BssBytes");
         this.emitHeaderLine("    .word   0", "StackBytes: the stub gives it the rest of memory");
         this.emitHeaderLine("    .word   PmWorkerProgramBase", "LoadAddress");
+    } else if (isOs) {
+        this.emitHeaderLine("    .word   __bss_bytes", "BssBytes");
+        this.emitHeaderLine("    .word   0", "StackBytes: not known; it takes the top of memory");
+        this.emitHeaderLine("    .word   PmBootPoint", "LoadAddress");
     } else {
         this.emitHeaderLine("    .word   0", "BssBytes: the globals are in the image");
         this.emitHeaderLine("    .word   0", "StackBytes: its host's stack");
@@ -3108,9 +3248,9 @@ void CodeGen.emitProgramHeapStart() {
 }
 
 /// The start of the program, past the stack and the heap: the global heap
-/// strings get their starting values, each `init` runs in the order of the
-/// declarations, then `main` runs and its result is the exit status.
-Err CodeGen.emitStartup(Program prog) {
+/// strings get their starting values, and each `init` runs in the order of the
+/// declarations. `main` itself is the caller's to emit.
+Err CodeGen.emitStartupWork(Program prog) {
     if (prog.decls.exists()) {
         for (u32 i : 0..prog.decls.count) {
             Decl d = prog.decls.get(i);
@@ -3167,8 +3307,199 @@ Err CodeGen.emitStartup(Program prog) {
             runIndex++;
         }
     }
+    return Err.none;
+}
+
+/// An ordinary program's start: the start work, the handler table for the
+/// worker stub (a program only, and only when it has a handler: the stub may
+/// send an MBOX as soon as it knows the table), then `main`, whose result is
+/// the exit status.
+Err CodeGen.emitStartup(Program prog, bool storeHandlers) {
+    Err we = this.emitStartupWork(prog);
+    if (we.failed()) return we;
+    if (storeHandlers && this.handlers.count > 0) {
+        this.emit("LDI     R1, _PmHandlers             ; Where the stub jumps for each trap");
+        this.emit("LDI     R2, PmStubZeroPageBase + PmStubZpHandlerTableOffset");
+        this.emit("ST32    (R2), R1");
+    }
     this.emit("RJUMP   fn_main, R14");
     this.emit("TRAP    0");
+    return Err.none;
+}
+
+/// The function bound to [vector], or an empty text when no handler has it.
+string[] CodeGen.handlerFor(u32 vector) {
+    for (u32 i : 0..this.handlers.count) {
+        TrapHandler h = this.handlers.get(i);
+        if (h.exists() && h.vector == vector && h.name.exists()) return strings.copy(h.name, 0, h.name.len);
+    }
+    return strings.copy("", 0, 0);
+}
+
+/// A bare program's vector table, at 0x100: 16 vectors of 16 bytes. Vector 0
+/// runs the startup code. Every other vector is emitted, so no trap lands in
+/// code: one with a handler swaps to the shadow registers and jumps to the
+/// handler, which returns from the trap itself, and one without swaps back and
+/// returns (AT 10.16).
+void CodeGen.emitVectorTable() {
+    this.out.put("; ------------------------------------------------------------------------------\n");
+    this.out.put("; Direct Stride Vector Table (Auto-generated)\n");
+    this.out.put("; ------------------------------------------------------------------------------\n");
+    this.emitLabel("_vector_reset");
+    this.emit("LOAD_R14_32 _start                  ; Startup code");
+    this.emit("JMP     R14, R0                     ; Jump to _start (discard link)");
+    this.emit(".align  TRAP_STRIDE_BYTES");
+    this.out.put("\n");
+    for (u32 v : 1..16) {
+        string lbl[] = $"_vector_{v}";
+        this.emitLabel(lbl);
+        lbl.destroy();
+        string hn[] = this.handlerFor(v);
+        if (!hn.equals("")) {
+            this.emit("FAST_ENTER_TRAP");
+            string jl[] = $"LOAD_R14_32 fn_{hn}";
+            this.emit(jl);
+            jl.destroy();
+            this.emit("JMP     R14, R0                     ; The handler returns from the trap");
+        } else {
+            this.emit("FAST_EXIT_TRAP");
+        }
+        hn.destroy();
+        this.emit(".align  TRAP_STRIDE_BYTES");
+        this.out.put("\n");
+    }
+}
+
+/// A program's handlers, for the worker stub (`HandlerTable`): entry code for
+/// each vector that has one, and 16 words by vector, each where the stub jumps
+/// for a trap on it or 0. The stub jumps there with every register as the trap
+/// left it but R14, which it leaves on the stack (AT 10.16).
+void CodeGen.emitProgramHandlers() {
+    if (this.handlers.count == 0) return;
+    this.out.put("\n");
+    for (u32 v : 1..16) {
+        string hn[] = this.handlerFor(v);
+        if (hn.equals("")) {
+            hn.destroy();
+        } else {
+            string lbl[] = $"_trap_entry_{v}";
+            this.emitLabel(lbl);
+            lbl.destroy();
+            this.emit("POP32   R14                         ; The TRAP's return address");
+            this.emit("FAST_ENTER_TRAP");
+            string jl[] = $"LOAD_R14_32 fn_{hn}";
+            this.emit(jl);
+            jl.destroy();
+            this.emit("JMP     R14, R0                     ; The handler returns from the trap");
+            hn.destroy();
+        }
+    }
+    this.emit(".align  4");
+    this.emitLabel("_PmHandlers");
+    for (u32 v : 0..16) {
+        string hn[] = this.handlerFor(v);
+        if (hn.equals("")) {
+            this.emit(".word   0");
+        } else {
+            string w[] = $".word   _trap_entry_{v}";
+            this.emit(w);
+            w.destroy();
+        }
+        hn.destroy();
+    }
+}
+
+/// `--type os`: the slots for vectors 1-15, which the startup code copies into
+/// the table. One with a handler swaps to the shadow registers and jumps to
+/// it; one without goes to `_PmOsUnexpected`.
+void CodeGen.emitOsVectorSlots() {
+    this.out.put("\n");
+    this.out.put("; The OS's vectors 1-15, copied to PmVectorTableBase + 16 at startup\n");
+    this.emit(".align  TRAP_STRIDE_BYTES");
+    this.emitLabel("_PmOsVectors");
+    for (u32 v : 1..16) {
+        this.emit("FAST_ENTER_TRAP");
+        string hn[] = this.handlerFor(v);
+        if (!hn.equals("")) {
+            string jl[] = $"LOAD_R14_32 fn_{hn}";
+            this.emit(jl);
+            jl.destroy();
+            this.emit("JMP     R14, R0                     ; The handler returns from the trap");
+        } else {
+            string vl[] = $"LD      R1, {v}";
+            this.emit(vl);
+            vl.destroy();
+            this.emit("LOAD_R14_32 _PmOsUnexpected");
+            this.emit("JMP     R14, R0");
+        }
+        hn.destroy();
+        this.emit(".align  TRAP_STRIDE_BYTES");
+    }
+    this.out.put("\n");
+    this.out.put("; A trap the OS has no handler for: its return PC to 0xF4 and its vector\n");
+    this.out.put("; to 0xF8 (as lib/vectors.inc), then core 0 halts\n");
+    this.emitLabel("_PmOsUnexpected");
+    this.emit("LDI     R2, 0xF4");
+    this.emit("ST32    (R2), R14");
+    this.emit("ADD     R2, 4");
+    this.emit("ST32    (R2), R1");
+    this.emit("HALT");
+    this.out.put("\n");
+}
+
+/// `--type os`: the OS takes vectors 1-15 from StubOS. Its startup code keeps
+/// StubOS's slots in `_PmLoaderVectors` and copies its own over them, with
+/// MBOX traps masked meanwhile; vector 0 stays StubOS's.
+void CodeGen.emitOsVectorInstall() {
+    this.emit("DI                                  ; No MBOX trap while the vectors change");
+    this.emit("LDI     R13, PmVectorTableBase + PmVectorStride ; StubOS's vector 1");
+    this.emit("LDI     R12, _PmLoaderVectors       ; Where they are kept");
+    this.emit("LDI     R11, 15 * PmVectorStride / 4 ; Words of vectors 1-15");
+    this.emitLabel("__os_vectors_keep");
+    this.emit("LD32    R1, (R13++)");
+    this.emit("ST32    (R12++), R1");
+    this.emit("SUB     R11, 1");
+    this.emit("BRA.NZ  R11, __os_vectors_keep");
+    this.emit("LDI     R13, _PmOsVectors");
+    this.emit("LDI     R12, PmVectorTableBase + PmVectorStride ; Vector 1");
+    this.emit("LDI     R11, 15 * PmVectorStride / 4 ; Words of vectors 1-15");
+    this.emitLabel("__os_vectors_copy");
+    this.emit("LD32    R1, (R13++)");
+    this.emit("ST32    (R12++), R1");
+    this.emit("SUB     R11, 1");
+    this.emit("BRA.NZ  R11, __os_vectors_copy");
+    this.emit("EI");
+}
+
+/// `--type os`: StubOS's vectors 1-15 again, as the startup code kept them,
+/// before main's return goes back to StubOS: a trap there then goes to
+/// StubOS's handler, not into an OS the next load overwrites. R1, the status,
+/// is kept.
+void CodeGen.emitOsVectorRestore() {
+    this.emit("DI                                  ; No MBOX trap while the vectors change");
+    this.emit("LDI     R13, _PmLoaderVectors       ; StubOS's vectors, as kept");
+    this.emit("LDI     R12, PmVectorTableBase + PmVectorStride ; Vector 1");
+    this.emit("LDI     R11, 15 * PmVectorStride / 4 ; Words of vectors 1-15");
+    this.emitLabel("__os_vectors_back");
+    this.emit("LD32    R10, (R13++)");
+    this.emit("ST32    (R12++), R10");
+    this.emit("SUB     R11, 1");
+    this.emit("BRA.NZ  R11, __os_vectors_back");
+    this.emit("EI");
+}
+
+/// `--type os`: StubOS jumps here with its own stack, so the OS sets its own to
+/// the top of memory, does its start work, takes vectors 1-15 from StubOS, runs
+/// `main`, puts StubOS's vectors back and returns to it with `TRAP 0`, main's
+/// result in R1.
+Err CodeGen.emitOsStartup(Program prog) {
+    this.emit("CPUINFO R15, CPUINFO_TCM_BYTES      ; The stack: the top of memory");
+    Err we = this.emitStartupWork(prog);
+    if (we.failed()) return we;
+    this.emitOsVectorInstall();
+    this.emit("RCALL   fn_main                     ; Run the OS");
+    this.emitOsVectorRestore();
+    this.emit("TRAP    0                           ; Back to StubOS, through vector 0");
     return Err.none;
 }
 
@@ -3201,6 +3532,7 @@ pub (string[], string[], Err) generateParticleTyped(Program prog, ref string def
     if (ke.failed()) return (string.create(0), string.create(0), ke);
     bool isProgram = kind == OutProgram;
     bool isModule = kind == OutModule;
+    bool isOs = kind == OutOs;
     // A library and a driver are both called through their dispatcher, and
     // both have an export table and an `.exports` file
     bool hasExports = kind == OutLibrary || kind == OutDriver;
@@ -3213,10 +3545,10 @@ pub (string[], string[], Err) generateParticleTyped(Program prog, ref string def
     cg.out.put(".include \"lib/common.inc\"\n");
     if (kind != OutBare) cg.out.put(".include \"lib/particleman/abi/abi.inc\"\n");
     if (kind == OutBare) cg.out.put(".org 0x0100\n");
-    if (isProgram) {
+    if (isProgram || isOs) {
         // The zeroed globals are in the image, which the loader copies whole
         cg.out.put(".define __bss_bytes 0\n");
-        cg.emitImageHeader(OutProgram, "_start");
+        cg.emitImageHeader(kind, "_start");
     }
     if (isModule) cg.emitImageHeader(OutModule, "fn_ModuleMain");
     if (hasExports) {
@@ -3336,19 +3668,30 @@ pub (string[], string[], Err) generateParticleTyped(Program prog, ref string def
         }
     }
 
+    // The trap handlers, now that pass 1 has the constants their numbers may
+    // name (AT 10.16)
+    Err he = cg.collectHandlers(prog, kind);
+    if (he.failed()) return (string.create(0), string.create(0), he);
+
     // The start of the program: the heap, the global heap strings' starting
     // values, then each `init` in the order of the declarations, then `main`.
     // A module has no start of its own: its host calls its entry. Neither has
     // a library or a driver: their start code comes with AT-733.
     if (!isModule && !hasExports) {
+        if (kind == OutBare) cg.emitVectorTable();
         cg.out.put("_start:\n");
         if (isProgram) {
             cg.emitProgramHeapStart();
+            Err se = cg.emitStartup(prog, true);
+            if (se.failed()) return (string.create(0), string.create(0), se);
+        } else if (isOs) {
+            Err oe = cg.emitOsStartup(prog);
+            if (oe.failed()) return (string.create(0), string.create(0), oe);
         } else {
             cg.emitLoadInt(cg.stackTop, "R15");
+            Err se = cg.emitStartup(prog, false);
+            if (se.failed()) return (string.create(0), string.create(0), se);
         }
-        Err se = cg.emitStartup(prog);
-        if (se.failed()) return (string.create(0), string.create(0), se);
         cg.out.put("\n");
     }
 
@@ -3380,6 +3723,10 @@ pub (string[], string[], Err) generateParticleTyped(Program prog, ref string def
         }
     }
 
+    // The trap handlers' entry code and tables, past the functions (AT 10.16)
+    if (isProgram) cg.emitProgramHandlers();
+    if (isOs) cg.emitOsVectorSlots();
+
     if (cg.usesHeap) {
         cg.out.put("__alloc_zero:\n");
         cg.out.put("    PUSH32  R14\n");
@@ -3392,11 +3739,18 @@ pub (string[], string[], Err) generateParticleTyped(Program prog, ref string def
         cg.out.put("    POP32   R14\n");
         cg.out.put("    RRET\n\n");
     }
-    if (cg.usesHeap || isProgram) {
+    if (cg.usesHeap || isProgram || isOs) {
         // A bare program's heap is a fixed 32 KiB; an image's is past its own
         // words, unless the loader says otherwise (PM-620)
-        if (isProgram) cg.data.put("__heap_ptr:\n    .word __image_end\n");
+        if (isProgram || isOs) cg.data.put("__heap_ptr:\n    .word __image_end\n");
         else cg.data.put("__heap_ptr:\n    .word 0x00008000\n");
+    }
+    if (isOs) {
+        // StubOS's vectors 1-15, as the startup code found them (AT 10.16)
+        cg.data.put("_PmLoaderVectors:\n");
+        for (u32 w : 0..15 * pmVectorStride / 4) {
+            cg.data.put("    .word 0\n");
+        }
     }
     if (cg.usesStrDup) {
         // __str_dup: R1 is a text; R1 becomes a new copy of it on the heap,

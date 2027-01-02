@@ -246,7 +246,7 @@ u32 main() {
         i++;
         if (a.equals("-h") || a.equals("--help")) {
             _ = io.out.write("usage: action [-o OUTPUT.asm] [-I DIR] [-D NAME[=VALUE]] [--float soft|hard]\n");
-            _ = io.out.write("              [--type bare|program|module|library|driver] FILE.act [FILE2.act ...]\n");
+            _ = io.out.write("              [--type bare|program|module|library|driver|os] FILE.act [FILE2.act ...]\n");
             _ = io.out.write("       action --fetch | --vendor | --verify\n");
             return 0;
         } else if (a.equals("--type") && i < argc) {
@@ -264,7 +264,7 @@ u32 main() {
             if (k == action.OutBare && !kindName.equals("bare")) {
                 _ = io.err.write("action: error: --type ");
                 _ = io.err.write(kindName);
-                _ = io.err.write(": the port makes bare, program, module, library and driver images so far\n");
+                _ = io.err.write(": the port makes bare, program, module, library, driver and os images so far\n");
                 return 1;
             }
             outputKind = k;
