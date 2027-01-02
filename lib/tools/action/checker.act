@@ -49,6 +49,7 @@ pub type FieldTypeList = [T = FieldType] collections.List;
 pub type Checker {
     pub ref SymbolList symbols;
     pub ref FieldTypeList fields;
+    pub ref FieldTypeList params;
     pub u32 depth;
     pub string curRetType[];
     pub ref Diagnostics diag;
@@ -58,6 +59,7 @@ pub type Checker {
 pub void Checker.start(Diagnostics diag) {
     this.symbols = SymbolList.create();
     this.fields = FieldTypeList.create();
+    this.params = FieldTypeList.create();
     this.depth = 0;
     this.curRetType = strings.copy("void", 0, 4);
     this.diag = diag;
@@ -67,6 +69,7 @@ pub void Checker.start(Diagnostics diag) {
 pub void Checker.destroy() {
     if (this.symbols.exists()) this.symbols.destroy();
     if (this.fields.exists()) this.fields.destroy();
+    if (this.params.exists()) this.params.destroy();
     if (this.curRetType.exists()) this.curRetType.destroy();
 }
 
@@ -173,6 +176,470 @@ bool isCompatible(string expected, string actual) {
     return false;
 }
 
+// -------------------------------------------------------------- channels
+// CSP layer 1 (Documentation/SPEC.md, 3, "CSP"; AT 10.16). A channel end is
+// written `@T c` when it receives and `T@ c` when it sends, so the type of one
+// is the message type with an `@` on the side it uses. At run time an end is
+// its channel number, a u32.
+
+/// The type of [fname]'s parameter [i], and whether it has one: a channel end
+/// given to a function is checked against it
+(string[], bool) Checker.paramType(string fname, u32 i) {
+    if (!fname.exists() || !this.params.exists()) return (strings.copy("", 0, 0), false);
+    string idx[] = $"{i}";
+    defer idx.destroy();
+    for (u32 k : 0..this.params.count) {
+        FieldType ft = this.params.get(k);
+        if (!ft.exists() || !ft.owner.exists() || !ft.name.exists()) continue;
+        if (!ft.owner.equals(fname)) continue;
+        if (ft.name.equals(idx)) return (strings.copy(ft.ty, 0, ft.ty.len), true);
+    }
+    return (strings.copy("", 0, 0), false);
+}
+
+/// Whether the type name [t] is a channel end's, `@T` or `T@`
+bool isChanEndType(string t) {
+    if (!t.exists() || t.len < 2) return false;
+    return t[0] == 64 || t[t.len - 1] == 64;
+}
+
+/// Whether [t] is a receiving end, `@T`
+bool chanIsIn(string t) {
+    if (!t.exists() || t.len < 2) return false;
+    return t[0] == 64;
+}
+
+/// The message type of the end type [t]
+string[] chanElem(string t) {
+    if (!t.exists() || t.len < 2) return strings.copy("", 0, 0);
+    if (t[0] == 64) return strings.copy(t, 1, t.len);
+    return strings.copy(t, 0, t.len - 1);
+}
+
+/// Whether [elem] is a message that goes in one word
+bool isChanScalar(string elem) {
+    if (!elem.exists() || elem.len == 0) return false;
+    if (elem.equals("u8") || elem.equals("s8") || elem.equals("u16") || elem.equals("s16")) return true;
+    if (elem.equals("u32") || elem.equals("s32") || elem.equals("bool")) return true;
+    return false;
+}
+
+/// Whether [elem] is one whose end the declaration fills in: the `?` of
+/// `chan.input(n)` and `chan.output(n)`, whose message type comes from the end
+/// they are given to
+bool isChanAdopted(string elem) { return elem.exists() && elem.equals("?"); }
+
+/// Whether the end types [a] and [b] are the same end type, and the same
+/// message type
+bool chanSame(string a, string b) {
+    if (!isChanEndType(a) || !isChanEndType(b)) return false;
+    if (chanIsIn(a) != chanIsIn(b)) return false;
+    string ea[] = chanElem(a);
+    defer ea.destroy();
+    string eb[] = chanElem(b);
+    defer eb.destroy();
+    if (isChanAdopted(ea) || isChanAdopted(eb)) return true;
+    return ea.equals(eb);
+}
+
+/// The type a declaration writes, with a channel end's `@` on its side
+string[] typeRefName(TypeRef ty) {
+    if (!ty.exists()) return strings.copy("u32", 0, 3);
+    string name[] = strings.copy("u32", 0, 3);
+    if (ty.name.exists()) {
+        name.destroy();
+        name = strings.copy(ty.name, 0, ty.name.len);
+    }
+    if (ty.isChanRecv) {
+        string out[] = $"@{name}";
+        name.destroy();
+        return out;
+    }
+    if (ty.isChanSend) {
+        string out[] = $"{name}@";
+        name.destroy();
+        return out;
+    }
+    return name;
+}
+
+/// What a channel operation's methods are, as a misuse message lists them
+string[] chanMethods(bool isIn) {
+    if (isIn) return strings.copy("tryRecv, count, ready", 0, 21);
+    return strings.copy("trySend, ready", 0, 14);
+}
+
+/// The type of [e] when it is a channel end: its end type, and false with an
+/// empty text when it is not one. `chan.input(n)` and `chan.output(n)` are
+/// ends whose message type is not known yet (see [isChanAdopted]).
+(string[], bool) Checker.chanTypeOf(Expr e) {
+    if (!e.exists()) return (strings.copy("", 0, 0), false);
+    if (e.kind == IdentExpr) {
+        IdentExpr id = e.as(IdentExpr);
+        if (id.name.exists()) {
+            (Symbol sym, bool found) = this.lookup(id.name);
+            if (found && sym.exists() && sym.typeName.exists() && isChanEndType(sym.typeName)) {
+                return (strings.copy(sym.typeName, 0, sym.typeName.len), true);
+            }
+        }
+        return (strings.copy("", 0, 0), false);
+    }
+    if (e.kind == CallExpr) {
+        CallExpr c = e.as(CallExpr);
+        if (c.callee.exists() && c.callee.kind == FieldExpr) {
+            FieldExpr fe = c.callee.as(FieldExpr);
+            if (fe.base.exists() && fe.field.exists() && fe.base.kind == IdentExpr) {
+                IdentExpr bid = fe.base.as(IdentExpr);
+                if (bid.name.exists() && bid.name.equals("chan")) {
+                    if (fe.field.equals("input")) return (strings.copy("@?", 0, 2), true);
+                    if (fe.field.equals("output")) return (strings.copy("?@", 0, 2), true);
+                }
+            }
+        }
+    }
+    return (strings.copy("", 0, 0), false);
+}
+
+/// How an end that [e] is not is shown in a message: `'x'` or `this`
+string[] chanShown(Expr e) {
+    if (e.exists() && e.kind == IdentExpr) {
+        IdentExpr id = e.as(IdentExpr);
+        if (id.name.exists()) {
+            string out[] = $"'{id.name}'";
+            return out;
+        }
+    }
+    return strings.copy("this", 0, 4);
+}
+
+/// `continue` directly in a select's case would fall into the next case
+Err Checker.checkSelectContinue(Stmt s) {
+    if (!s.exists()) return Err.none;
+    if (s.kind == ContinueStmt) {
+        string msg[] = "continue directly in a select's case would fall into the next case; a select case ends by itself (break leaves the select early)";
+        Err e = this.fail(s.loc, msg);
+        msg.destroy();
+        return e;
+    }
+    if (s.kind == BlockStmt) {
+        BlockStmt b = s.as(BlockStmt);
+        if (b.stmts.exists()) {
+            for (u32 i : 0..b.stmts.count) {
+                Err e = this.checkSelectContinue(b.stmts.get(i));
+                if (e.failed()) return e;
+            }
+        }
+        return Err.none;
+    }
+    if (s.kind == IfStmt) {
+        IfStmt ifs = s.as(IfStmt);
+        Err e = this.checkSelectContinue(ifs.thenBody);
+        if (e.failed()) return e;
+        return this.checkSelectContinue(ifs.elseBody);
+    }
+    return Err.none;
+}
+
+/// The error for a channel end [e] that is not used as one, [what] saying what
+/// it was used as: "be a statement", "be given to 'f', whose parameter isn't
+/// one".
+Err Checker.chanMisuse(Expr e, string what, Loc loc) {
+    (string ct[], bool isEnd) = this.chanTypeOf(e);
+    string shown[] = chanShown(e);
+    bool isIn = chanIsIn(ct);
+    if (!isEnd) {
+        string nmsg[] = $"{shown} is not a channel end";
+        ct.destroy();
+        shown.destroy();
+        Err ne = this.fail(loc, nmsg);
+        nmsg.destroy();
+        return ne;
+    }
+    string use[] = strings.copy("c @= x", 0, 6);
+    string methods[] = chanMethods(false);
+    if (isIn) {
+        use.destroy();
+        methods.destroy();
+        use = strings.copy("x = @c", 0, 6);
+        methods = chanMethods(true);
+    }
+    string msg[] = $"{shown} is {ct}: a channel end can't {what}; use '{use}' or its methods ({methods}), or give it to a parameter of the same type";
+    use.destroy();
+    methods.destroy();
+    ct.destroy();
+    shown.destroy();
+    Err e2 = this.fail(loc, msg);
+    msg.destroy();
+    return e2;
+}
+
+/// The end [e] must be one that receives ([wantIn]) or sends, checked where
+/// [loc] is. Its end type, whose message type may still be `?`.
+(string[], Err) Checker.checkChanEnd(Expr e, bool wantIn, Loc loc) {
+    (string ct[], bool isEnd) = this.chanTypeOf(e);
+    if (!isEnd) {
+        string shown[] = chanShown(e);
+        string how[] = strings.copy("@T c", 0, 4);
+        if (!wantIn) {
+            how.destroy();
+            how = strings.copy("T@ c", 0, 4);
+        }
+        string msg[] = $"{shown} is not a channel end; use one written '{how}', or give it to a parameter of that type";
+        shown.destroy();
+        how.destroy();
+        Err err = this.fail(loc, msg);
+        msg.destroy();
+        ct.destroy();
+        return (strings.copy("", 0, 0), err);
+    }
+    if (chanIsIn(ct) != wantIn) {
+        string shown[] = chanShown(e);
+        string verb[] = strings.copy("'c @= x' sends, and", 0, 19);
+        if (wantIn) {
+            verb.destroy();
+            verb = strings.copy("'@c' receives, and", 0, 18);
+        }
+        string msg[] = $"{verb} {shown} is {ct}";
+        shown.destroy();
+        verb.destroy();
+        Err err = this.fail(loc, msg);
+        msg.destroy();
+        ct.destroy();
+        return (strings.copy("", 0, 0), err);
+    }
+    return (ct, Err.none);
+}
+
+/// A call that makes a channel end (`chan.input(n)`, `chan.output(n)`) or one
+/// of its methods (`c.trySend(x)` and so on): the call's type, and true. False
+/// with an empty text when the call is not about a channel at all.
+(string[], bool, Err) Checker.checkChanCall(CallExpr c) {
+    if (!c.callee.exists() || c.callee.kind != FieldExpr) return (strings.copy("", 0, 0), false, Err.none);
+    FieldExpr fe = c.callee.as(FieldExpr);
+    if (!fe.base.exists() || !fe.field.exists()) return (strings.copy("", 0, 0), false, Err.none);
+    u32 nargs = 0;
+    if (c.args.exists()) nargs = c.args.count;
+    if (fe.base.kind == IdentExpr) {
+        IdentExpr bid = fe.base.as(IdentExpr);
+        if (bid.name.exists() && bid.name.equals("chan")) {
+            if (fe.field.equals("input") || fe.field.equals("output")) {
+                if (nargs != 1) {
+                    string msg[] = $"chan.{fe.field}(n) takes one thing, the channel's number";
+                    Err e = this.fail(c.loc, msg);
+                    msg.destroy();
+                    return (strings.copy("", 0, 0), true, e);
+                }
+                Expr a0 = c.args.get(0);
+                if (a0.exists()) {
+                    (string at[], Err ae) = this.checkExpr(a0);
+                    bool ok = isIntTypeName(at);
+                    at.destroy();
+                    if (ae.failed()) return (strings.copy("", 0, 0), true, ae);
+                    if (!ok) {
+                        string msg[] = $"chan.{fe.field}(n) takes the channel's number, an integer";
+                        Err e = this.fail(c.loc, msg);
+                        msg.destroy();
+                        return (strings.copy("", 0, 0), true, e);
+                    }
+                }
+                if (fe.field.equals("input")) return (strings.copy("@?", 0, 2), true, Err.none);
+                return (strings.copy("?@", 0, 2), true, Err.none);
+            }
+            if (fe.field.equals("create")) {
+                string msg[] = "chan.create() gives a channel of the OS's, and the port gives chan.input(n) and chan.output(n) so far";
+                Err e = this.fail(c.loc, msg);
+                msg.destroy();
+                return (strings.copy("", 0, 0), true, e);
+            }
+        }
+    }
+    (string ct[], bool isEnd) = this.chanTypeOf(fe.base);
+    if (!isEnd) return (strings.copy("", 0, 0), false, Err.none);
+    bool isIn = chanIsIn(ct);
+    string elem[] = chanElem(ct);
+    bool scalar = isChanScalar(elem);
+    (string out[], Err oe) = this.checkChanMethod(c, fe, ct, elem, isIn, scalar, nargs);
+    elem.destroy();
+    ct.destroy();
+    return (out, true, oe);
+}
+
+/// One of an end's methods, checked: its type, and the error
+(string[], Err) Checker.checkChanMethod(CallExpr c, FieldExpr fe, string ct, string elem, bool isIn, bool scalar, u32 nargs) {
+    string shown[] = chanShown(fe.base);
+    // The message, as a value or the variable it goes into
+    if (fe.field.equals("send")) {
+        string msg[] = $"a message is sent with '@=': '{shown} @= x;'";
+        Err e = this.fail(c.loc, msg);
+        msg.destroy();
+        shown.destroy();
+        return (strings.copy("", 0, 0), e);
+    }
+    if (fe.field.equals("recv")) {
+        string msg[] = $"a message is received with '@': 'x = @{shown};'";
+        Err e = this.fail(c.loc, msg);
+        msg.destroy();
+        shown.destroy();
+        return (strings.copy("", 0, 0), e);
+    }
+    if (fe.field.equals("trySend")) {
+        if (isIn) {
+            string msg[] = $"trySend sends, and {shown} is {ct}";
+            Err e = this.fail(c.loc, msg);
+            msg.destroy();
+            shown.destroy();
+            return (strings.copy("", 0, 0), e);
+        }
+        if (nargs != 1) {
+            string msg[] = "trySend takes the message";
+            Err e = this.fail(c.loc, msg);
+            msg.destroy();
+            shown.destroy();
+            return (strings.copy("", 0, 0), e);
+        }
+        Err me = this.checkChanMessage(c.args.get(0), elem, scalar);
+        shown.destroy();
+        if (me.failed()) return (strings.copy("", 0, 0), me);
+        return (strings.copy("bool", 0, 4), Err.none);
+    }
+    if (fe.field.equals("tryRecv")) {
+        if (!isIn) {
+            string msg[] = $"tryRecv receives, and {shown} is {ct}";
+            Err e = this.fail(c.loc, msg);
+            msg.destroy();
+            shown.destroy();
+            return (strings.copy("", 0, 0), e);
+        }
+        if (nargs != 1) {
+            string msg[] = "tryRecv(x) puts the message in x";
+            Err e = this.fail(c.loc, msg);
+            msg.destroy();
+            shown.destroy();
+            return (strings.copy("", 0, 0), e);
+        }
+        Expr x = c.args.get(0);
+        if (x.exists()) {
+            (string xt[], Err xe) = this.checkExpr(x);
+            bool ok = isCompatible(elem, xt);
+            xt.destroy();
+            if (xe.failed()) {
+                shown.destroy();
+                return (strings.copy("", 0, 0), xe);
+            }
+            if (!ok) {
+                string msg[] = $"tryRecv(x) puts a {elem} in x, and {shown}'s message goes in a variable of that type";
+                Err e = this.fail(c.loc, msg);
+                msg.destroy();
+                shown.destroy();
+                return (strings.copy("", 0, 0), e);
+            }
+        }
+        shown.destroy();
+        return (strings.copy("bool", 0, 4), Err.none);
+    }
+    if (fe.field.equals("count")) {
+        if (!isIn) {
+            string msg[] = $"count is for a receiving end, and {shown} is {ct}";
+            Err e = this.fail(c.loc, msg);
+            msg.destroy();
+            shown.destroy();
+            return (strings.copy("", 0, 0), e);
+        }
+        if (nargs != 0) {
+            string msg[] = "count() takes no arguments";
+            Err e = this.fail(c.loc, msg);
+            msg.destroy();
+            shown.destroy();
+            return (strings.copy("", 0, 0), e);
+        }
+        shown.destroy();
+        return (strings.copy("u32", 0, 3), Err.none);
+    }
+    if (fe.field.equals("ready")) {
+        if (nargs != 0) {
+            string msg[] = "ready() takes no arguments";
+            Err e = this.fail(c.loc, msg);
+            msg.destroy();
+            shown.destroy();
+            return (strings.copy("", 0, 0), e);
+        }
+        shown.destroy();
+        return (strings.copy("bool", 0, 4), Err.none);
+    }
+    string methods[] = chanMethods(isIn);
+    string msg[] = $"{shown} is {ct}, and has no method '{fe.field}': {methods}";
+    methods.destroy();
+    Err e = this.fail(c.loc, msg);
+    msg.destroy();
+    shown.destroy();
+    return (strings.copy("", 0, 0), e);
+}
+
+/// The message [e] of a send, which must be one of the end's message type
+Err Checker.checkChanMessage(Expr e, string elem, bool scalar) {
+    if (!e.exists()) return Err.none;
+    (string vt[], Err ve) = this.checkExpr(e);
+    if (ve.failed()) {
+        vt.destroy();
+        return ve;
+    }
+    bool ok = isCompatible(elem, vt);
+    if (ok) {
+        vt.destroy();
+        return Err.none;
+    }
+    string msg[] = $"a message of {elem} goes on this channel, and this is '{vt}'";
+    vt.destroy();
+    Err err = this.fail(e.loc, msg);
+    msg.destroy();
+    return err;
+}
+
+/// `@T c = ...` and `T@ c = ...`: the end declared, with a starting value that
+/// is an end of the same type when there is one (AT 10.16)
+Err Checker.checkChanDecl(VarDeclStmt vd, string tn) {
+    string elem[] = chanElem(tn);
+    if (isChanAdopted(elem)) {
+        elem.destroy();
+        return this.fail(vd.loc, "a channel end names its message type, as in '@u32 c = chan.input(1);'");
+    }
+    if (elem.exists() && elem.equals("void")) {
+        elem.destroy();
+        return this.fail(vd.loc, "a channel end carries a message, never void");
+    }
+    elem.destroy();
+    if (vd.init.exists()) {
+        (string vt[], Err ve) = this.checkExpr(vd.init);
+        vt.destroy();
+        if (ve.failed()) return ve;
+        (string it[], bool isInitEnd) = this.chanTypeOf(vd.init);
+        if (!isInitEnd) {
+            string how[] = strings.copy("chan.input(1)", 0, 13);
+            if (!chanIsIn(tn)) {
+                how.destroy();
+                how = strings.copy("chan.output(1)", 0, 14);
+            }
+            string msg[] = $"'{vd.name}' is {tn}: give it a channel end, such as {how}";
+            how.destroy();
+            Err err = this.fail(vd.loc, msg);
+            msg.destroy();
+            return err;
+        }
+        if (!chanSame(tn, it)) {
+            string msg[] = $"'{vd.name}' is {tn}, and this is {it}";
+            it.destroy();
+            Err err = this.fail(vd.loc, msg);
+            msg.destroy();
+            return err;
+        }
+        it.destroy();
+    }
+    if (vd.name.exists()) {
+        return this.define(vd.loc, SymKind.VAR, vd.name, tn, false, vd.isConst, 0);
+    }
+    return Err.none;
+}
+
 // ------------------------------------------------------------- expressions
 
 (string[], Err) Checker.checkExpr(Expr e) {
@@ -259,6 +726,33 @@ bool isCompatible(string expected, string actual) {
         }
         case AssignExpr a: {
             if (!a.target.exists() || !a.value.exists()) return (strings.copy("void", 0, 4), Err.none);
+            // `x = @c`: the message goes into x, whether it is one word or a
+            // record (AT 10.16)
+            if (a.value.kind == ChanRecvExpr) {
+                ChanRecvExpr cr = a.value.as(ChanRecvExpr);
+                (string ct[], Err ce) = this.checkChanEnd(cr.chan, true, cr.loc);
+                if (ce.failed()) return (ct, ce);
+                string elem[] = chanElem(ct);
+                ct.destroy();
+                (string tt[], Err te) = this.checkExpr(a.target);
+                bool ok = isCompatible(elem, tt);
+                if (isChanAdopted(elem) || isChanAdopted(tt)) ok = true;
+                if (te.failed()) {
+                    elem.destroy();
+                    tt.destroy();
+                    return (strings.copy("void", 0, 4), te);
+                }
+                if (!ok) {
+                    string msg[] = $"cannot assign '{elem}' to '{tt}'";
+                    elem.destroy();
+                    tt.destroy();
+                    Err err = this.fail(a.loc, msg);
+                    msg.destroy();
+                    return (strings.copy("void", 0, 4), err);
+                }
+                tt.destroy();
+                return (elem, Err.none);
+            }
             (string lt[], Err le) = this.checkExpr(a.target);
             if (le.failed()) return (lt, le);
             (string rt[], Err re) = this.checkExpr(a.value);
@@ -279,6 +773,19 @@ bool isCompatible(string expected, string actual) {
         }
         case CallExpr c: {
             if (!c.callee.exists()) return (strings.copy("void", 0, 4), Err.none);
+            // A channel end's methods, and chan.input(n) / chan.output(n)
+            // (AT 10.16): the result type, or the error
+            {
+                (string cht[], bool isChanCall, Err cherr) = this.checkChanCall(c);
+                if (isChanCall) {
+                    if (cherr.failed()) {
+                        cht.destroy();
+                        return (strings.copy("void", 0, 4), cherr);
+                    }
+                    return (cht, Err.none);
+                }
+                cht.destroy();
+            }
             // `trap(N)`: the TRAP instruction, not a function, and N is a
             // number written out (AT 10.16)
             if (c.callee.kind == IdentExpr) {
@@ -383,9 +890,50 @@ bool isCompatible(string expected, string actual) {
                 rt = ct;
             }
             if (c.args.exists()) {
+                // The parameters' types, for the channel ends given (AT 10.16)
+                string fname[128] = "";
+                if (c.callee.kind == IdentExpr) {
+                    IdentExpr fcallee = c.callee.as(IdentExpr);
+                    if (fcallee.name.exists()) fname = fcallee.name;
+                }
                 for (u32 i : 0..c.args.count) {
                     Expr arg = c.args.get(i);
                     if (arg.exists()) {
+                        // A channel end goes only to a parameter of its own type
+                        (string pty[], bool hasParam) = this.paramType(fname, i);
+                        (string aty[], bool argIsEnd) = this.chanTypeOf(arg);
+                        if (hasParam && isChanEndType(pty)) {
+                            if (!argIsEnd) {
+                                u32 n = i + 1;
+                                string msg[] = $"argument {n} of '{fname}' is {pty}: give it a channel end";
+                                pty.destroy();
+                                aty.destroy();
+                                rt.destroy();
+                                Err e = this.fail(c.loc, msg);
+                                msg.destroy();
+                                return (strings.copy("void", 0, 4), e);
+                            }
+                            if (!chanSame(pty, aty)) {
+                                u32 n = i + 1;
+                                string msg[] = $"argument {n} of '{fname}' is {pty}, and this is {aty}";
+                                pty.destroy();
+                                aty.destroy();
+                                rt.destroy();
+                                Err e = this.fail(c.loc, msg);
+                                msg.destroy();
+                                return (strings.copy("void", 0, 4), e);
+                            }
+                        } else if (hasParam && argIsEnd) {
+                            pty.destroy();
+                            aty.destroy();
+                            rt.destroy();
+                            string what[] = $"be given to '{fname}', whose parameter isn't one";
+                            Err e = this.chanMisuse(arg, what, c.loc);
+                            what.destroy();
+                            return (strings.copy("void", 0, 4), e);
+                        }
+                        pty.destroy();
+                        aty.destroy();
                         (string at[], Err ae) = this.checkExpr(arg);
                         at.destroy();
                         if (ae.failed()) {
@@ -396,6 +944,26 @@ bool isCompatible(string expected, string actual) {
                 }
             }
             return (rt, Err.none);
+        }
+        case ChanRecvExpr cr: {
+            // `@c`: the message, which is a value only when it is one word
+            (string ct[], Err ce) = this.checkChanEnd(cr.chan, true, cr.loc);
+            if (ce.failed()) return (ct, ce);
+            string elem[] = chanElem(ct);
+            ct.destroy();
+            if (isChanAdopted(elem)) {
+                elem.destroy();
+                return (strings.copy("void", 0, 4),
+                    this.fail(cr.loc, "chan.input(n) takes its message type from the end it is given to: declare the end, as in '@u32 c = chan.input(1);', and read it as '@c'"));
+            }
+            if (!isChanScalar(elem)) {
+                string msg[] = $"a message of {elem} goes into a variable, and can't be used inside an expression: '{elem} x = @c;' or 'x = @c;'";
+                elem.destroy();
+                Err err = this.fail(cr.loc, msg);
+                msg.destroy();
+                return (strings.copy("void", 0, 4), err);
+            }
+            return (elem, Err.none);
         }
         case CastExpr cast: {
             if (cast.operand.exists()) {
@@ -469,6 +1037,48 @@ Err Checker.checkStmt(Stmt s) {
             return Err.none;
         }
         case VarDeclStmt vd: {
+            // A channel end: its type has the `@`, and its starting value is
+            // another end of the same type (AT 10.16)
+            {
+                string chanTy[] = typeRefName(vd.ty);
+                if (isChanEndType(chanTy)) {
+                    Err ce = this.checkChanDecl(vd, chanTy);
+                    chanTy.destroy();
+                    return ce;
+                }
+                chanTy.destroy();
+            }
+            // `Job j = @c;`: a message of a record goes into a variable of its
+            // own type, not through an expression (AT 10.16)
+            if (vd.init.exists() && vd.init.kind == ChanRecvExpr) {
+                ChanRecvExpr cr = vd.init.as(ChanRecvExpr);
+                (string ct[], Err ce) = this.checkChanEnd(cr.chan, true, cr.loc);
+                if (ce.failed()) {
+                    ct.destroy();
+                    return ce;
+                }
+                string elem[] = chanElem(ct);
+                ct.destroy();
+                if (!isChanScalar(elem)) {
+                    string dtn[64] = "u32";
+                    if (vd.ty.exists() && vd.ty.name.exists()) dtn = vd.ty.name;
+                    if (!elem.equals(dtn)) {
+                        string vname[64] = "";
+                        if (vd.name.exists()) vname = vd.name;
+                        string msg[] = $"a message of {elem} goes into a variable of that type, and '{vname}' is {dtn}";
+                        elem.destroy();
+                        Err e = this.fail(vd.loc, msg);
+                        msg.destroy();
+                        return e;
+                    }
+                    elem.destroy();
+                    if (vd.name.exists()) {
+                        return this.define(vd.loc, SymKind.VAR, vd.name, dtn, false, vd.isConst, 0);
+                    }
+                    return Err.none;
+                }
+                elem.destroy();
+            }
             string tn[64] = "u32";
             if (vd.ty.exists() && vd.ty.name.exists()) tn = vd.ty.name;
             if (vd.init.exists()) {
@@ -495,10 +1105,108 @@ Err Checker.checkStmt(Stmt s) {
         }
         case ExprStmt es: {
             if (es.expr.exists()) {
+                // `@c;` on its own: the message is read and kept nowhere
+                if (es.expr.kind == ChanRecvExpr) {
+                    ChanRecvExpr cr = es.expr.as(ChanRecvExpr);
+                    (string ct[], Err ce) = this.checkChanEnd(cr.chan, true, cr.loc);
+                    ct.destroy();
+                    return ce;
+                }
                 (string et[], Err ee) = this.checkExpr(es.expr);
+                bool isEnd = isChanEndType(et);
                 et.destroy();
-                return ee;
+                if (ee.failed()) return ee;
+                if (isEnd) return this.chanMisuse(es.expr, "be a statement", es.loc);
+                return Err.none;
             }
+            return Err.none;
+        }
+        case ChanSendStmt cs: {
+            // `c @= x`: the message goes on the channel (AT 10.16)
+            (string ct[], Err ce) = this.checkChanEnd(cs.chan, false, cs.loc);
+            if (ce.failed()) return ce;
+            string elem[] = chanElem(ct);
+            bool scalar = isChanScalar(elem);
+            ct.destroy();
+            Err me = this.checkChanMessage(cs.value, elem, scalar);
+            elem.destroy();
+            return me;
+        }
+        case SelectStmt ss: {
+            // `select` (CSP layer 2, AT 10.16): each case's end and message,
+            // each guard a bool, and no `continue` straight in a case
+            if (!ss.cases.exists()) return Err.none;
+            for (u32 k : 0..ss.cases.count) {
+                SelectCase sc = ss.cases.get(k);
+                if (!sc.exists() || !sc.chan.exists()) continue;
+                (string ct[], Err ce) = this.checkChanEnd(sc.chan, !sc.isSend, sc.loc);
+                if (ce.failed()) {
+                    ct.destroy();
+                    return ce;
+                }
+                string elem[] = chanElem(ct);
+                ct.destroy();
+                bool scalar = isChanScalar(elem);
+                if (sc.isSend) {
+                    Err me = this.checkChanMessage(sc.value, elem, scalar);
+                    elem.destroy();
+                    if (me.failed()) return me;
+                } else if (sc.declName.exists()) {
+                    string dtn[64] = "u32";
+                    if (sc.declTy.exists() && sc.declTy.name.exists()) dtn = sc.declTy.name;
+                    bool ok = false;
+                    if (scalar) ok = isCompatible(elem, dtn);
+                    else ok = elem.equals(dtn);
+                    if (!ok) {
+                        string msg[] = $"a message of {elem} goes into a variable of that type, and '{sc.declName}' is {dtn}";
+                        elem.destroy();
+                        Err e = this.fail(sc.loc, msg);
+                        msg.destroy();
+                        return e;
+                    }
+                    elem.destroy();
+                } else if (sc.value.exists()) {
+                    (string vt[], Err ve) = this.checkExpr(sc.value);
+                    bool ok = false;
+                    if (scalar) ok = isCompatible(elem, vt);
+                    else ok = elem.equals(vt);
+                    vt.destroy();
+                    if (ve.failed()) {
+                        elem.destroy();
+                        return ve;
+                    }
+                    if (!ok) {
+                        string msg[] = $"a message of {elem} goes into a variable of that type, and this one is not";
+                        elem.destroy();
+                        Err e = this.fail(sc.loc, msg);
+                        msg.destroy();
+                        return e;
+                    }
+                    elem.destroy();
+                } else {
+                    elem.destroy();
+                }
+                if (sc.guard.exists()) {
+                    (string gt[], Err ge) = this.checkExpr(sc.guard);
+                    bool gok = gt.equals("bool");
+                    gt.destroy();
+                    if (ge.failed()) return ge;
+                    if (!gok) return this.fail(sc.loc, "a select case's guard must be bool");
+                }
+                Err nc = this.checkSelectContinue(sc.body);
+                if (nc.failed()) return nc;
+                this.pushScope();
+                Err be = Err.none;
+                if (sc.declName.exists()) {
+                    string dt[64] = "u32";
+                    if (sc.declTy.exists() && sc.declTy.name.exists()) dt = sc.declTy.name;
+                    be = this.define(sc.loc, SymKind.VAR, sc.declName, dt, false, false, 0);
+                }
+                if (be.ok() && sc.body.exists()) be = this.checkStmt(sc.body);
+                this.popScope();
+                if (be.failed()) return be;
+            }
+            if (ss.defaultBody.exists()) return this.checkStmt(ss.defaultBody);
             return Err.none;
         }
         case StepStmt st: {
@@ -697,8 +1405,18 @@ pub Err checkProgramWithDefines(Program prog, ref string defNames[], u32 defCoun
             }
             case GlobalVarDecl gv: {
                 if (gv.name.exists()) {
+                    // A channel end keeps its `@`, which says which side of the
+                    // channel it is (AT 10.16)
                     string tn[64] = "u32";
-                    if (gv.ty.exists() && gv.ty.name.exists()) tn = gv.ty.name;
+                    {
+                        string chanTy[] = typeRefName(gv.ty);
+                        if (isChanEndType(chanTy)) {
+                            tn = chanTy;
+                        } else if (gv.ty.exists() && gv.ty.name.exists()) {
+                            tn = gv.ty.name;
+                        }
+                        chanTy.destroy();
+                    }
                     Err e = c.define(gv.loc, SymKind.VAR, gv.name, tn, gv.isPub, gv.isConst, 0);
                     if (e.failed()) return e;
                 }
@@ -739,6 +1457,35 @@ pub Err checkProgramWithDefines(Program prog, ref string defNames[], u32 defCoun
                         Err e = c.define(func.loc, kind, func.name, rt, func.isPub, false, pc);
                         if (e.failed()) return e;
                     }
+                    // The types of its parameters, which a channel end given to
+                    // it is checked against (AT 10.16)
+                    if (func.params.exists()) {
+                        string pname[] = strings.copy(func.name, 0, func.name.len);
+                        if (func.receiver.exists() && func.receiver.len > 0) {
+                            strings.Builder nb;
+                            nb.put(func.receiver);
+                            nb.put(".");
+                            nb.put(func.name);
+                            pname.destroy();
+                            pname = nb.take();
+                            nb.destroy();
+                        }
+                        for (u32 qi : 0..func.params.count) {
+                            Param qm = func.params.get(qi);
+                            if (!qm.exists()) continue;
+                            string qty[64] = "u32";
+                            string chanTy[] = typeRefName(qm.ty);
+                            if (isChanEndType(chanTy)) {
+                                qty = chanTy;
+                            } else if (qm.ty.exists() && qm.ty.name.exists()) {
+                                qty = qm.ty.name;
+                            }
+                            chanTy.destroy();
+                            string qidx[] = $"{qi}";
+                            c.params.add(FieldType.create(owner: strings.copy(pname, 0, pname.len), name: qidx, ty: strings.copy(qty, 0, qty.len)));
+                        }
+                        pname.destroy();
+                    }
                 }
             }
             default: break;
@@ -769,7 +1516,15 @@ pub Err checkProgramWithDefines(Program prog, ref string defNames[], u32 defCoun
                     Param pm = func.params.get(pi);
                     if (pm.exists() && pm.name.exists()) {
                         string pt[64] = "u32";
-                        if (pm.ty.exists() && pm.ty.name.exists()) pt = pm.ty.name;
+                        {
+                            string chanTy[] = typeRefName(pm.ty);
+                            if (isChanEndType(chanTy)) {
+                                pt = chanTy;
+                            } else if (pm.ty.exists() && pm.ty.name.exists()) {
+                                pt = pm.ty.name;
+                            }
+                            chanTy.destroy();
+                        }
                         Err pe = c.define(pm.loc, SymKind.PARAM, pm.name, pt, false, false, 0);
                         if (pe.failed()) {
                             c.popScope();

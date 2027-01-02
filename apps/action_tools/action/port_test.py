@@ -64,6 +64,27 @@ CASES = [
     ("string_fixed", "u32 use(string s) { return 42; }\nu32 main() { string m[8] = \"hi\"; return use(m); }\n", 42),
     ("trap_handler", "u32 g = 0;\ntrap(5) counted() { g = 42; }\nu32 main() { trap(5); return g; }\n", 42),
     ("trap_handler_skip", "u32 g = 0;\ntrap(5) counted() { g = 1; }\nu32 main() { trap(6); return 42; }\n", 42),
+    # Channels (CSP layer 1): ends, send, receive, count, ready, trySend, tryRecv
+    ("chan_send_recv", "u32 main() { u32@ o = chan.output(2); @u32 i = chan.input(2); o @= 42; return @i; }\n", 42),
+    ("chan_count", "u32 main() { u32@ o = chan.output(2); @u32 i = chan.input(2); o @= 7; return i.count(); }\n", 1),
+    ("chan_ready_true", "u32 main() { u32@ o = chan.output(2); @u32 i = chan.input(2); o @= 7; if (i.ready()) return 7; return 0; }\n", 7),
+    ("chan_ready_false", "u32 main() { @u32 i = chan.input(2); if (i.ready()) return 1; return 7; }\n", 7),
+    ("chan_try_recv", "u32 main() { u32@ o = chan.output(2); @u32 i = chan.input(2); o @= 5; u32 v = 0; bool ok = i.tryRecv(v); if (ok && v == 5) return 7; return 0; }\n", 7),
+    ("chan_try_send", "u32 main() { u32@ o = chan.output(2); @u32 i = chan.input(2); bool ok = o.trySend(9); u32 v = @i; if (ok && v == 9) return 7; return 0; }\n", 7),
+    ("chan_drop", "u32 main() { u32@ o = chan.output(2); @u32 i = chan.input(2); o @= 4; o @= 5; @i; u32 n = i.count(); u32 v = @i; return n * 10 + v; }\n", 15),
+    ("chan_global", "@u32 g = chan.input(2);\nu32@ h = chan.output(2);\nu32 main() { h @= 21; return @g; }\n", 21),
+    ("chan_record", "type Job { u32 id; u32 len; }\nu32 main() { Job@ o = chan.output(2); @Job i = chan.input(2); Job j; j.id = 7; j.len = 9; o @= j; Job r = @i; return r.id * 10 + r.len; }\n", 79),
+    ("chan_try_send_full", "type Job { u32 id; u32 len; }\nu32 main() { Job@ o = chan.output(2); @Job i = chan.input(2); Job j; j.id = 3; j.len = 4; for (u32 k : 0..128) { o @= j; } bool a = o.trySend(j); u32 n = i.count(); if (!a && n == 128) return 7; return n; }\n", 7),
+    # select (CSP layer 2): cases, guards, default, round robin, break
+    ("select_recv", "u32 main() { u32@ o1 = chan.output(1); @u32 i1 = chan.input(1); u32@ o2 = chan.output(2); @u32 i2 = chan.input(2); o2 @= 9; u32 got = 0; select { case u32 v = @i1: got = 100 + v; case u32 v = @i2: got = 200 + v; } return got; }\n", 209),
+    ("select_default", "u32 main() { @u32 i2 = chan.input(2); u32 got = 0; select { case u32 v = @i2: got = 1; default: got = 7; } return got; }\n", 7),
+    ("select_guard", "u32 main() { u32@ o1 = chan.output(1); @u32 i1 = chan.input(1); u32@ o2 = chan.output(2); @u32 i2 = chan.input(2); o1 @= 4; o2 @= 5; bool take2 = false; u32 got = 0; select { case u32 v = @i1 if (take2): got = 100 + v; case u32 v = @i2 if (!take2): got = 200 + v; } return got; }\n", 205),
+    ("select_send", "u32 main() { u32@ o2 = chan.output(2); @u32 i2 = chan.input(2); select { case o2 @= 11: return 3; } return 0; }\n", 3),
+    ("select_drop", "u32 main() { u32@ o2 = chan.output(2); @u32 i2 = chan.input(2); o2 @= 4; o2 @= 5; select { case @i2: ; } u32 n = i2.count(); u32 v = @i2; return n * 10 + v; }\n", 15),
+    ("select_roundrobin", "u32 main() { u32@ oa = chan.output(1); u32@ ob = chan.output(2); @u32 ia = chan.input(1); @u32 ib = chan.input(2); oa @= 1; ob @= 2; u32 a = 0; u32 b = 0; for (u32 k : 0..2) { select { case u32 v = @ia: a = v; case u32 v = @ib: b = v; } } return a * 10 + b; }\n", 12),
+    ("select_record", "type Job { u32 id; u32 len; }\nu32 main() { Job@ o = chan.output(2); @Job i = chan.input(2); Job j; j.id = 7; j.len = 9; o @= j; u32 got = 0; select { case Job r = @i: got = r.id * 10 + r.len; } return got; }\n", 79),
+    ("select_break", "u32 main() { u32@ o = chan.output(2); @u32 i = chan.input(2); u32 total = 0; for (u32 k : 0..3) { o @= k + 1; select { case u32 v = @i: select { case u32 w = @i: total = total + 100; default: total = total + v; } break; default: total = total + 50; } } return total; }\n", 6),
+    ("select_global", "@u32 g = chan.input(2);\nu32 main() { u32@ o = chan.output(2); o @= 6; u32 got = 0; u32 x = 0; select { case x = @g: got = 60 + x; } return got; }\n", 66),
 ]
 
 
@@ -765,6 +786,43 @@ def main():
                      act_bin, tdir, "there is no version line")
     ok &= error_case("type_unknown", ["--type", "bogus", nomain_src], act_bin, tdir,
                      "argument --type: invalid choice: 'bogus'")
+    # Channels and select: the misuse messages
+    chan_src = "u32 main() { @u32 i = chan.input(2); i @= 1; return 0; }\n"
+    write_file(os.path.join(tdir, "chansend.act"), chan_src)
+    ok &= error_case("chan_send_in", ["--type", "program", os.path.join(tdir, "chansend.act")],
+                     act_bin, tdir, "'c @= x' sends, and 'i' is @u32")
+    write_file(os.path.join(tdir, "chanrecv.act"), "u32 main() { u32@ o = chan.output(2); u32 v = @o; return 0; }\n")
+    ok &= error_case("chan_recv_out", ["--type", "program", os.path.join(tdir, "chanrecv.act")],
+                     act_bin, tdir, "'@c' receives, and 'o' is u32@")
+    write_file(os.path.join(tdir, "chantry.act"), "u32 main() { @u32 i = chan.input(2); bool b = i.trySend(1); return 0; }\n")
+    ok &= error_case("chan_try_send_in", ["--type", "program", os.path.join(tdir, "chantry.act")],
+                     act_bin, tdir, "trySend sends, and 'i' is @u32")
+    write_file(os.path.join(tdir, "chantryr.act"), "u32 main() { @u32 i = chan.input(2); u32 n = i.tryRecv(); return 0; }\n")
+    ok &= error_case("chan_try_recv_arg", ["--type", "program", os.path.join(tdir, "chantryr.act")],
+                     act_bin, tdir, "tryRecv(x) puts the message in x")
+    write_file(os.path.join(tdir, "selnocase.act"), "u32 main() { @u32 i = chan.input(2); select { } return 0; }\n")
+    ok &= error_case("select_no_case", ["--type", "program", os.path.join(tdir, "selnocase.act")],
+                     act_bin, tdir, "a select needs at least one case")
+    write_file(os.path.join(tdir, "seltwo.act"),
+               "u32 main() { @u32 i = chan.input(2); select { default: ; default: ; } return 0; }\n")
+    ok &= error_case("select_two_defaults", ["--type", "program", os.path.join(tdir, "seltwo.act")],
+                     act_bin, tdir, "a select has one default")
+    write_file(os.path.join(tdir, "selbadop.act"),
+               "u32 main() { @u32 i = chan.input(2); u32 x = 0; select { case x + 1: ; } return 0; }\n")
+    ok &= error_case("select_bad_case", ["--type", "program", os.path.join(tdir, "selbadop.act")],
+                     act_bin, tdir, "a select case receives or sends")
+    write_file(os.path.join(tdir, "selcont.act"),
+               "u32 main() { @u32 i = chan.input(2); u32 x = 0; select { case x = @i: continue; } return 0; }\n")
+    ok &= error_case("select_continue", ["--type", "program", os.path.join(tdir, "selcont.act")],
+                     act_bin, tdir, "continue directly in a select's case")
+    write_file(os.path.join(tdir, "selguard.act"),
+               "u32 main() { @u32 i = chan.input(2); select { case u32 v = @i if (1): ; } return 0; }\n")
+    ok &= error_case("select_guard", ["--type", "program", os.path.join(tdir, "selguard.act")],
+                     act_bin, tdir, "a select case's guard must be bool")
+    write_file(os.path.join(tdir, "seldir.act"),
+               "u32 main() { u32@ o = chan.output(2); select { case u32 v = @o: ; } return 0; }\n")
+    ok &= error_case("select_recv_out", ["--type", "program", os.path.join(tdir, "seldir.act")],
+                     act_bin, tdir, "'@c' receives, and 'o' is u32@")
     # --float hard: the FPU of the core, so psim needs one too
     hf_file = os.path.join(work, "hardfloat_main.act")
     hf_asm = os.path.join(work, "hardfloat.asm")

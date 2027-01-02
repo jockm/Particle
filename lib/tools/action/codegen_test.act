@@ -428,3 +428,38 @@ void testHandlerRefusals(testing.T t) {
     const string early = "trap(3) early() { }\nu32 main() { return 1; }\n";
     t.expect(imageRefused(early, "progvec.act", OutProgram, "progvec"), "a program's vectors are 5 to 13");
 }
+
+void testGenerateChanOps(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "u32 main() { u32@ o = chan.output(2); @u32 i = chan.input(2); o @= 7; u32 n = i.count(); if (i.ready()) { return @i + n; } return 0; }\n";
+    t.expect(tokenize(src, "cgchan.act", toks, diag).ok(), "lex succeeds");
+    t.expect(parse(toks, prog, diag).ok(), "parse succeeds");
+    t.expect(checkProgram(prog, diag).ok(), "check succeeds");
+    (string asmText[], Err ge) = generateParticle(prog, diag);
+    t.expect(ge.ok() && asmText.exists(), "channel codegen succeeds");
+    if (ge.ok() && asmText.exists()) {
+        t.expect(strings.contains(asmText, "FIFO.W  R1, R2"), "a send writes the channel");
+        t.expect(strings.contains(asmText, "FIFO.R  R1, R2"), "a receive reads the channel");
+        t.expect(strings.contains(asmText, "FIFO.STAT R3, R2"), "count and ready ask the channel");
+        asmText.destroy();
+    }
+}
+
+void testGenerateSelect(testing.T t) {
+    ref string noExports[] = string.createArray(0);
+    defer noExports.destroyArray();
+    const string src = "u32 main() { u32@ o = chan.output(2); @u32 i = chan.input(2); o @= 1; u32 got = 0; select { case u32 v = @i if (got == 0): got = v; default: got = 2; } return got; }\n";
+    (string asmText[], string listed[], Err ge) = imageBuilt(src, "cgsel.act", OutProgram, "cgsel", "", noExports, 0);
+    t.expect(ge.ok() && asmText.exists(), "select codegen succeeds");
+    if (ge.ok() && asmText.exists()) {
+        t.expect(strings.contains(asmText, "L_selpoll_"), "a select polls its cases");
+        t.expect(strings.contains(asmText, "g___selnext_"), "a select keeps its round robin word");
+        t.expect(strings.contains(asmText, "L_lbrk_"), "break leaves the select");
+        asmText.destroy();
+    }
+    if (listed.exists()) listed.destroy();
+}

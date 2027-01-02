@@ -100,6 +100,14 @@ type LoopLabels {
 
 type LoopLabelList = [T = LoopLabels] collections.List;
 
+/// One `select`'s round robin word (`g___selnext_N`), which the case after the
+/// chosen one starts from next time (CSP layer 2, AT 10.16)
+type SelNext {
+    u32 id;
+}
+
+type SelNextList = [T = SelNext] collections.List;
+
 type DeferEntry {
     u32 blockDepth;
     ref Stmt body;
@@ -145,6 +153,21 @@ void TrapHandler.destroy() {
 
 type TrapHandlerList = [T = TrapHandler] collections.List;
 
+/// A channel end the program declares: its name, and its end type, `@T` when
+/// it receives and `T@` when it sends (CSP layer 1, AT 10.16). An end is its
+/// channel number, so it takes one word.
+type ChanEnd {
+    string name[];
+    string endType[];
+}
+
+void ChanEnd.destroy() {
+    if (this.name.exists()) this.name.destroy();
+    if (this.endType.exists()) this.endType.destroy();
+}
+
+type ChanEndList = [T = ChanEnd] collections.List;
+
 type CodeGen {
     strings.Builder out;
     strings.Builder data;
@@ -173,6 +196,10 @@ type CodeGen {
     ref ExportList exports;
     /// The trap handlers, one for each vector a `trap(N) name()` binds
     ref TrapHandlerList handlers;
+    /// The channel ends in view, by name
+    ref ChanEndList chans;
+    /// The `select`s' round robin words, one for each select generated
+    ref SelNextList selNexts;
     u32 libMajor;
     u32 libMinor;
     ref Diagnostics diag;
@@ -272,6 +299,8 @@ void CodeGen.start(Diagnostics diag) {
     this.imageName = strings.copy("program", 0, 7);
     this.exports = ExportList.create();
     this.handlers = TrapHandlerList.create();
+    this.chans = ChanEndList.create();
+    this.selNexts = SelNextList.create();
     this.libMajor = 1;
     this.libMinor = 0;
     this.diag = diag;
@@ -293,6 +322,8 @@ void CodeGen.destroy() {
     if (this.imageName.exists()) this.imageName.destroy();
     if (this.exports.exists()) this.exports.destroy();
     if (this.handlers.exists()) this.handlers.destroy();
+    if (this.chans.exists()) this.chans.destroy();
+    if (this.selNexts.exists()) this.selNexts.destroy();
 }
 
 (u32, bool) CodeGen.findConst(string name) {
@@ -1407,6 +1438,14 @@ void CodeGen.emitFloatCalc(string op) {
 // the low word first.
 Err CodeGen.genExpr(Expr e) {
     switch (e.kind) {
+        case ChanRecvExpr cr: {
+            // `@c`: the message, when it is one word (CSP layer 1, AT 10.16)
+            Err ce = this.genExpr(cr.chan);
+            if (ce.failed()) return ce;
+            this.emitCopy("R2", "R1");
+            this.emit("FIFO.R  R1, R2                              ; Wait for the message");
+            return Err.none;
+        }
         case IntLitExpr lit: {
             if (!lit.raw.exists()) {
                 this.emitCopy("R1", "R0");
@@ -1761,6 +1800,11 @@ Err CodeGen.genExpr(Expr e) {
         }
         case AssignExpr a: {
             if (!a.target.exists() || !a.value.exists()) return Err.none;
+            // `x = @c`: the message goes into x (CSP layer 1, AT 10.16)
+            if (a.value.kind == ChanRecvExpr) {
+                ChanRecvExpr acr = a.value.as(ChanRecvExpr);
+                return this.genChanRecvInto(acr.chan, a.target);
+            }
             bool isCompound = a.op.exists() && !a.op.equals("=");
             // A 64-bit variable or field is given both words
             if (this.is64(a.target)) return this.genAssign64(a);
@@ -1874,6 +1918,12 @@ Err CodeGen.genExpr(Expr e) {
         }
         case CallExpr c: {
             if (!c.callee.exists()) return Err.none;
+            // A channel end's methods, and the calls that make an end
+            // (CSP layer 1, AT 10.16)
+            {
+                (Err che, bool isChanCall) = this.genChanCall(c);
+                if (isChanCall) return che;
+            }
             if (c.callee.kind == FieldExpr) {
                 FieldExpr fe = c.callee.as(FieldExpr);
                 if (fe.base.exists() && fe.field.exists() && fe.base.kind == IdentExpr) {
@@ -2026,6 +2076,725 @@ Err CodeGen.genExpr(Expr e) {
     }
 }
 
+// --------------------------------------------------------------- channels
+// CSP layer 1 (Documentation/SPEC.md, 3, "CSP"; AT 10.16). An end is its
+// channel number. A message is its words in order, a scalar being one word; a
+// send waits until the channel has room for all of them, then writes them at
+// once, so a message is never split (FIFO.STAT: bit 1 full, bits 16:8 the
+// words held, 256 at most), and a receive reads them in order.
+
+/// Whether a message of type [elem] goes in one word
+bool isChanWordType(string elem) {
+    if (!elem.exists()) return false;
+    if (elem.equals("u8") || elem.equals("s8") || elem.equals("u16") || elem.equals("s16")) return true;
+    if (elem.equals("u32") || elem.equals("s32") || elem.equals("bool")) return true;
+    return false;
+}
+
+/// Writes down that the name [name] is the channel end [endType]. A name is
+/// given again when a function or a block declares one of its own.
+void CodeGen.addChanEnd(string name, string endType) {
+    if (!name.exists() || !isChanEndType(endType) || !this.chans.exists()) return;
+    for (u32 i : 0..this.chans.count) {
+        ChanEnd ce = this.chans.get(i);
+        if (!ce.exists() || !ce.name.exists()) continue;
+        if (!ce.name.equals(name)) continue;
+        if (ce.endType.exists()) ce.endType.destroy();
+        ce.endType = strings.copy(endType, 0, endType.len);
+        return;
+    }
+    this.chans.add(ChanEnd.create(name: strings.copy(name, 0, name.len), endType: strings.copy(endType, 0, endType.len)));
+}
+
+/// The end type of the name [name], `@T` or `T@`, or an empty text when it
+/// isn't a channel end
+string[] CodeGen.chanEndTypeOf(string name) {
+    if (!name.exists() || !this.chans.exists()) return strings.copy("", 0, 0);
+    for (u32 i : 0..this.chans.count) {
+        ChanEnd ce = this.chans.get(i);
+        if (!ce.exists() || !ce.name.exists() || !ce.endType.exists()) continue;
+        if (ce.name.equals(name)) return strings.copy(ce.endType, 0, ce.endType.len);
+    }
+    return strings.copy("", 0, 0);
+}
+
+/// The end type of [e] when it is a channel end's name
+string[] CodeGen.chanEndOf(Expr e) {
+    if (e.exists() && e.kind == IdentExpr) {
+        IdentExpr id = e.as(IdentExpr);
+        if (id.name.exists()) return this.chanEndTypeOf(id.name);
+    }
+    return strings.copy("", 0, 0);
+}
+
+/// The words of a message of type [elem]
+u32 CodeGen.chanWords(string elem) {
+    if (isChanWordType(elem)) return 1;
+    u32 bytes = this.structBytes(elem);
+    if (bytes == 0) return 1;
+    return (bytes + 3) / 4;
+}
+
+/// The address of [x], `this` included, into [reg]: a variable's, a field's or
+/// an element's. Changes R1 and R13 for a field or an element.
+Err CodeGen.genChanAddr(Expr e, string reg) {
+    if (!e.exists()) return Err.none;
+    if (e.kind == IdentExpr) {
+        IdentExpr id = e.as(IdentExpr);
+        if (!id.name.exists()) return Err.none;
+        (LocalSlot slot, bool found) = this.findLocalSlot(id.name);
+        if (found && slot.exists()) {
+            if (slot.isPtr) {
+                this.emitLoadLocal(slot.offset, reg);
+            } else {
+                this.emitLocalAddr(slot.offset);
+                this.emitCopy(reg, "R13");
+            }
+            return Err.none;
+        }
+        string l1[] = $"LOAD32  {reg}, g_{id.name}";
+        this.emit(l1);
+        l1.destroy();
+        return Err.none;
+    }
+    if (e.kind == FieldExpr) {
+        FieldExpr fe = e.as(FieldExpr);
+        if (fe.base.exists() && fe.field.exists() && fe.base.kind == IdentExpr) {
+            IdentExpr id = fe.base.as(IdentExpr);
+            if (id.name.exists()) {
+                (LocalSlot slot, bool found) = this.findLocalSlot(id.name);
+                if (found && slot.exists() && slot.typeName.exists()) {
+                    (u32 foff, bool hasField) = this.fieldOffset(slot.typeName, fe.field);
+                    if (hasField) {
+                        this.emitTargetAddr(slot.isPtr, slot.offset, foff);
+                        this.emitCopy(reg, "R13");
+                    }
+                }
+            }
+        }
+        return Err.none;
+    }
+    if (e.kind == IndexExpr) {
+        IndexExpr ix = e.as(IndexExpr);
+        if (ix.base.exists() && ix.index.exists() && ix.base.kind == IdentExpr) {
+            IdentExpr id = ix.base.as(IdentExpr);
+            if (id.name.exists()) {
+                (LocalSlot slot, bool found) = this.findLocalSlot(id.name);
+                if (found && slot.exists()) {
+                    Err ie = this.genExpr(ix.index);
+                    if (ie.failed()) return ie;
+                    this.emit("ADD     R1, R1");
+                    this.emit("ADD     R1, R1");
+                    this.emit("PUSH32  R1");
+                    s32 aoff = slot.offset;
+                    if (slot.isPtr) {
+                        this.emitLoadLocal(slot.offset, "R13");
+                    } else {
+                        this.emitLocalAddr(slot.offset);
+                    }
+                    this.emit("POP32   R1");
+                    this.emit("ADD     R13, R1");
+                    this.emitCopy(reg, "R13");
+                }
+            }
+        }
+        return Err.none;
+    }
+    return Err.none;
+}
+
+/// The value of [reg] into [x]
+void CodeGen.emitChanStore(Expr x, string reg) {
+    if (!x.exists()) return;
+    if (x.kind == IdentExpr) {
+        IdentExpr id = x.as(IdentExpr);
+        if (!id.name.exists()) return;
+        (LocalSlot slot, bool found) = this.findLocalSlot(id.name);
+        if (found && slot.exists()) {
+            if (!slot.isPtr) {
+                this.emitStoreLocal(slot.offset, reg);
+                return;
+            }
+            this.emitLoadLocal(slot.offset, "R13");
+        } else {
+            string l1[] = $"LOAD32  R13, g_{id.name}";
+            this.emit(l1);
+            l1.destroy();
+        }
+    } else {
+        string push[] = $"PUSH32  {reg}";
+        this.emit(push);
+        push.destroy();
+        _ = this.genChanAddr(x, "R13");
+        string pop[] = $"POP32   {reg}";
+        this.emit(pop);
+        pop.destroy();
+    }
+    string st[] = $"ST32    (R13), {reg}";
+    this.emit(st);
+    st.destroy();
+}
+
+/// Branches to [busy] unless the channel in R2 has room for [k] words.
+/// Changes R3 and R13.
+void CodeGen.emitChanRoom(u32 k, string busy) {
+    this.emit("FIFO.STAT R3, R2                             ; The channel's status");
+    this.emitLoadInt(2, "R13");
+    this.emit("AND     R13, R3                             ; Full: no room");
+    string b1[] = $"FBRA.NZ R13, {busy}";
+    this.emit(b1);
+    b1.destroy();
+    if (k > 1) {
+        this.emit("SHIFTR  R3, 8                               ; Words held");
+        this.emitCopy("R13", "R3");
+        this.emitLoadInt(256 - k, "R3");
+        this.emit("SLT     R3, R13                             ; Held > 256 - words: no room");
+        string b2[] = $"FBRA.NZ R3, {busy}";
+        this.emit(b2);
+        b2.destroy();
+    }
+}
+
+/// The words waiting on the channel in R2, into R3
+void CodeGen.emitChanHeld() {
+    this.emit("FIFO.STAT R3, R2                             ; The channel's status");
+    this.emit("SHIFTR  R3, 8                               ; Words waiting");
+}
+
+/// The message into R1 (a scalar's value, or a record's address for a
+/// record), then the channel number into R2
+Err CodeGen.emitChanSendSetup(Expr chan, Expr v, bool scalar) {
+    if (scalar) {
+        Err ve = this.genExpr(v);
+        if (ve.failed()) return ve;
+    } else {
+        Err ae = this.genChanAddr(v, "R1");
+        if (ae.failed()) return ae;
+    }
+    this.emit("PUSH32  R1                                  ; The message, or its address");
+    Err ce = this.genExpr(chan);
+    if (ce.failed()) return ce;
+    this.emitCopy("R2", "R1");
+    this.emit("POP32   R1");
+    return Err.none;
+}
+
+/// Writes the message in R1 (a scalar's value, or a record's address) to the
+/// channel in R2
+void CodeGen.emitChanWrite(u32 k, bool scalar) {
+    if (scalar) {
+        this.emit("FIFO.W  R1, R2                              ; The message");
+        return;
+    }
+    for (u32 i : 0..k) {
+        this.emit("LD32    R3, (R1++)");
+        this.emit("FIFO.W  R3, R2");
+    }
+}
+
+/// Reads a message from the channel in R2: its one word into R1, or its words
+/// through the address in R4
+void CodeGen.emitChanReadInto(u32 k, bool scalar) {
+    if (scalar) {
+        this.emit("FIFO.R  R1, R2                              ; The message");
+        return;
+    }
+    for (u32 i : 0..k) {
+        this.emit("FIFO.R  R1, R2");
+        this.emit("ST32    (R4++), R1");
+    }
+}
+
+/// The address of [x] into R4, then the channel number into R2
+Err CodeGen.emitChanRecvSetup(Expr chan, Expr x) {
+    Err ae = this.genChanAddr(x, "R4");
+    if (ae.failed()) return ae;
+    this.emit("PUSH32  R4                                  ; Where the message goes");
+    Err ce = this.genExpr(chan);
+    if (ce.failed()) return ce;
+    this.emitCopy("R2", "R1");
+    this.emit("POP32   R4");
+    return Err.none;
+}
+
+/// `c @= x`: the message waits for room for all of it, then goes on the
+/// channel at once
+Err CodeGen.genChanSend(Expr chan, Expr v) {
+    string endType[] = this.chanEndOf(chan);
+    string elem[] = chanElem(endType);
+    endType.destroy();
+    bool scalar = isChanWordType(elem);
+    u32 k = this.chanWords(elem);
+    elem.destroy();
+    Err se = this.emitChanSendSetup(chan, v, scalar);
+    if (se.failed()) return se;
+    string wait[] = $"L_chanwait_{this.newLabel()}";
+    string busy[] = $"L_chanbusy_{this.newLabel()}";
+    string go[] = $"L_chango_{this.newLabel()}";
+    this.emitLabel(wait);
+    this.emitChanRoom(k, busy);
+    string j1[] = $"FBRA    {go}";
+    this.emit(j1);
+    j1.destroy();
+    this.emitLabel(busy);
+    string j2[] = $"BBRA    {wait}                              ; Wait for room for the whole message";
+    this.emit(j2);
+    j2.destroy();
+    this.emitLabel(go);
+    this.emitChanWrite(k, scalar);
+    wait.destroy();
+    busy.destroy();
+    go.destroy();
+    return Err.none;
+}
+
+/// `x = @c` and `T x = @c`: the message goes into x, whose words it takes
+Err CodeGen.genChanRecvInto(Expr chan, Expr x) {
+    string endType[] = this.chanEndOf(chan);
+    string elem[] = chanElem(endType);
+    endType.destroy();
+    bool scalar = isChanWordType(elem);
+    u32 k = this.chanWords(elem);
+    elem.destroy();
+    if (scalar) {
+        Err ce = this.genExpr(chan);
+        if (ce.failed()) return ce;
+        this.emitCopy("R2", "R1");
+        this.emit("FIFO.R  R1, R2                              ; The message");
+        this.emitChanStore(x, "R1");
+        return Err.none;
+    }
+    Err se = this.emitChanRecvSetup(chan, x);
+    if (se.failed()) return se;
+    this.emitChanReadInto(k, scalar);
+    return Err.none;
+}
+
+/// `@c;`: the message is read, and kept nowhere
+Err CodeGen.genChanRecvDrop(Expr chan) {
+    string endType[] = this.chanEndOf(chan);
+    string elem[] = chanElem(endType);
+    endType.destroy();
+    u32 k = this.chanWords(elem);
+    elem.destroy();
+    Err ce = this.genExpr(chan);
+    if (ce.failed()) return ce;
+    this.emitCopy("R2", "R1");
+    for (u32 i : 0..k) {
+        this.emit("FIFO.R  R1, R2                              ; A word of the message, dropped");
+    }
+    return Err.none;
+}
+
+/// `c.trySend(x)`: 1 when the message went, 0 when there was no room
+Err CodeGen.genChanTrySend(Expr chan, Expr v, bool scalar, u32 k) {
+    Err se = this.emitChanSendSetup(chan, v, scalar);
+    if (se.failed()) return se;
+    string busy[] = $"L_chanbusy_{this.newLabel()}";
+    string done[] = $"L_chandone_{this.newLabel()}";
+    this.emitChanRoom(k, busy);
+    this.emitChanWrite(k, scalar);
+    this.emit("LD      R1, 1                               ; Sent");
+    string j1[] = $"FBRA    {done}";
+    this.emit(j1);
+    j1.destroy();
+    this.emitLabel(busy);
+    this.emit("LD      R1, 0                               ; No room: nothing sent");
+    this.emitLabel(done);
+    busy.destroy();
+    done.destroy();
+    return Err.none;
+}
+
+/// `c.tryRecv(x)`: 1 when a message was read into x, 0 when there was none
+Err CodeGen.genChanTryRecv(Expr chan, Expr x, bool scalar, u32 k) {
+    Err se = this.emitChanRecvSetup(chan, x);
+    if (se.failed()) return se;
+    string none[] = $"L_channone_{this.newLabel()}";
+    string done[] = $"L_chandone_{this.newLabel()}";
+    this.emitChanHeld();
+    this.emitLoadInt(k, "R13");
+    this.emit("SLT     R3, R13                             ; Fewer words than a message");
+    string j1[] = $"FBRA.NZ R3, {none}";
+    this.emit(j1);
+    j1.destroy();
+    this.emitChanReadInto(k, scalar);
+    if (scalar) this.emitChanStore(x, "R1");
+    this.emit("LD      R1, 1                               ; Received");
+    string j2[] = $"FBRA    {done}";
+    this.emit(j2);
+    j2.destroy();
+    this.emitLabel(none);
+    this.emit("LD      R1, 0                               ; Nothing yet: x is unchanged");
+    this.emitLabel(done);
+    none.destroy();
+    done.destroy();
+    return Err.none;
+}
+
+/// `c.ready()`: 1 when a message could go on the channel (a sending end) or
+/// be read from it (a receiving end)
+Err CodeGen.genChanReady(Expr chan, bool isIn, u32 k) {
+    Err ce = this.genExpr(chan);
+    if (ce.failed()) return ce;
+    this.emitCopy("R2", "R1");
+    string no[] = $"L_channo_{this.newLabel()}";
+    string done[] = $"L_chandone_{this.newLabel()}";
+    if (isIn) {
+        this.emitChanHeld();
+        this.emitLoadInt(k, "R13");
+        this.emit("SLT     R3, R13                             ; Fewer words than a message");
+        string j1[] = $"FBRA.NZ R3, {no}";
+        this.emit(j1);
+        j1.destroy();
+    } else {
+        this.emitChanRoom(k, no);
+    }
+    this.emit("LD      R1, 1");
+    string j2[] = $"FBRA    {done}";
+    this.emit(j2);
+    j2.destroy();
+    this.emitLabel(no);
+    this.emit("LD      R1, 0");
+    this.emitLabel(done);
+    no.destroy();
+    done.destroy();
+    return Err.none;
+}
+
+/// `c.count()`: how many messages wait on the channel
+Err CodeGen.genChanCount(Expr chan, u32 k) {
+    Err ce = this.genExpr(chan);
+    if (ce.failed()) return ce;
+    this.emitCopy("R2", "R1");
+    this.emitChanHeld();
+    if (k == 1) {
+        this.emitCopy("R1", "R3");
+        return Err.none;
+    }
+    // Words / k, by subtracting: a core may have no divider
+    string loop[] = $"L_chanloop_{this.newLabel()}";
+    string done[] = $"L_chandone_{this.newLabel()}";
+    this.emit("LD      R1, 0");
+    this.emitLoadInt(k, "R13");
+    this.emitLabel(loop);
+    this.emitCopy("R2", "R3");
+    this.emit("SLT     R2, R13                             ; Fewer words than a message left");
+    string j1[] = $"FBRA.NZ R2, {done}";
+    this.emit(j1);
+    j1.destroy();
+    this.emit("SUB     R3, R13");
+    this.emit("ADD     R1, 1");
+    string j2[] = $"BBRA    {loop}";
+    this.emit(j2);
+    j2.destroy();
+    this.emitLabel(done);
+    loop.destroy();
+    done.destroy();
+    return Err.none;
+}
+
+/// A call about a channel: `chan.input(n)`, `chan.output(n)`, or one of an
+/// end's methods. The second value says whether the call was one.
+(Err, bool) CodeGen.genChanCall(CallExpr c) {
+    if (!c.callee.exists() || c.callee.kind != FieldExpr) return (Err.none, false);
+    FieldExpr fe = c.callee.as(FieldExpr);
+    if (!fe.base.exists() || !fe.field.exists()) return (Err.none, false);
+    if (fe.base.kind == IdentExpr) {
+        IdentExpr bid = fe.base.as(IdentExpr);
+        if (bid.name.exists() && bid.name.equals("chan")) {
+            // `chan.input(n)` and `chan.output(n)` are the channel's number
+            if (c.args.exists() && c.args.count > 0) {
+                Expr a0 = c.args.get(0);
+                if (a0.exists()) return (this.genExpr(a0), true);
+            }
+            this.emit("LD      R1, 0");
+            return (Err.none, true);
+        }
+    }
+    string endType[] = this.chanEndOf(fe.base);
+    if (!endType.exists() || endType.len == 0) {
+        endType.destroy();
+        return (Err.none, false);
+    }
+    string elem[] = chanElem(endType);
+    bool scalar = isChanWordType(elem);
+    u32 k = this.chanWords(elem);
+    elem.destroy();
+    u32 nargs = 0;
+    if (c.args.exists()) nargs = c.args.count;
+    Err e = Err.none;
+    if (fe.field.equals("ready")) {
+        e = this.genChanReady(fe.base, chanIsIn(endType), k);
+    } else if (fe.field.equals("count")) {
+        e = this.genChanCount(fe.base, k);
+    } else if (fe.field.equals("trySend") && nargs > 0 && c.args.get(0).exists()) {
+        e = this.genChanTrySend(fe.base, c.args.get(0), scalar, k);
+    } else if (fe.field.equals("tryRecv") && nargs > 0 && c.args.get(0).exists()) {
+        e = this.genChanTryRecv(fe.base, c.args.get(0), scalar, k);
+    } else {
+        // `send` and `recv` as calls are errors the checker gives
+        this.emit("LD      R1, 0");
+    }
+    endType.destroy();
+    return (e, true);
+}
+
+/// The operation a chosen select case does: the message goes on the channel,
+/// or the message comes off it into the case's variable or value
+Err CodeGen.genSelectOp(SelectCase sc) {
+    string endType[] = this.chanEndOf(sc.chan);
+    string elem[] = chanElem(endType);
+    endType.destroy();
+    bool scalar = isChanWordType(elem);
+    u32 k = this.chanWords(elem);
+    elem.destroy();
+    if (sc.isSend) {
+        if (!sc.value.exists()) {
+            this.emit("LD      R1, 0");
+            return Err.none;
+        }
+        return this.genChanSend(sc.chan, sc.value);
+    }
+    if (sc.declName.exists()) {
+        string tname[64] = "u32";
+        if (sc.declTy.exists() && sc.declTy.name.exists()) tname = sc.declTy.name;
+        s32 off = this.addLocalTyped(sc.declName, tname, 0);
+        Err ce = this.genExpr(sc.chan);
+        if (ce.failed()) return ce;
+        this.emitCopy("R2", "R1");
+        if (scalar) {
+            this.emit("FIFO.R  R1, R2                              ; The message");
+            this.emitStoreLocal(off, "R1");
+            return Err.none;
+        }
+        // A record's words go into the variable in place
+        this.emitLocalAddr(off);
+        this.emitCopy("R4", "R13");
+        this.emit("PUSH32  R4                                  ; Where the message goes");
+        Err ce2 = this.genExpr(sc.chan);
+        if (ce2.failed()) return ce2;
+        this.emitCopy("R2", "R1");
+        this.emit("POP32   R4");
+        this.emitChanReadInto(k, false);
+        return Err.none;
+    }
+    if (sc.value.exists()) return this.genChanRecvInto(sc.chan, sc.value);
+    return this.genChanRecvDrop(sc.chan);
+}
+
+/// `select { case ...: ... }`: the guards once, a poll of the cases from the
+/// round robin's case, then the chosen case's operation and body (CSP layer 2,
+/// AT 10.16). `break` leaves the select early.
+Err CodeGen.genSelect(SelectStmt ss) {
+    if (!ss.cases.exists() || ss.cases.count == 0) return Err.none;
+    u32 n = ss.cases.count;
+    u32 rid = this.newLabel();
+    if (!this.selNexts.exists()) this.selNexts = SelNextList.create();
+    this.selNexts.add(SelNext.create(id: rid));
+    u32 lblPoll = this.newLabel();
+    u32 lblJ = this.newLabel();
+    u32 lblDone = this.newLabel();
+    u32 lblDispatch = this.newLabel();
+    u32 lblExit = this.newLabel();
+    // Each guard, evaluated once
+    s32 gOff[] = s32.createArray(n);
+    defer gOff.destroyArray();
+    for (u32 k : 0..n) {
+        gOff[k] = 0;
+        SelectCase sc = ss.cases.get(k);
+        if (!sc.exists() || !sc.guard.exists()) continue;
+        Err ge = this.genExpr(sc.guard);
+        if (ge.failed()) return ge;
+        string gname[] = $"__selg_{rid}_{k}";
+        gOff[k] = this.addLocal(gname);
+        gname.destroy();
+        this.emitStoreLocal(gOff[k], "R1");
+    }
+    string pname[] = $"__selpick_{rid}";
+    s32 pickOff = this.addLocal(pname);
+    pname.destroy();
+    string jname[] = $"__selj_{rid}";
+    s32 jOff = this.addLocal(jname);
+    jname.destroy();
+    string iname[] = $"__selidx_{rid}";
+    s32 idxOff = this.addLocal(iname);
+    iname.destroy();
+    // pick = 0
+    this.emit("LD      R1, 0");
+    this.emitStoreLocal(pickOff, "R1");
+    string lp[] = $"L_selpoll_{lblPoll}";
+    this.emitLabel(lp);
+    lp.destroy();
+    this.emit("LD      R1, 0                               ; j = 0");
+    this.emitStoreLocal(jOff, "R1");
+    string lj[] = $"L_selj_{lblJ}";
+    this.emitLabel(lj);
+    lj.destroy();
+    // The cases, from the round robin's case, round the cases
+    this.emitLoadLocal(jOff, "R1");
+    this.emitLoadInt(n, "R2");
+    this.emit("SLT     R1, R2                              ; A case is left to look at");
+    string jd[] = $"JUMP.Z  R1, L_seldone_{lblDone}";
+    this.emit(jd);
+    jd.destroy();
+    string ln[] = $"LOAD32  R13, g___selnext_{rid}";
+    this.emit(ln);
+    ln.destroy();
+    this.emit("LD32    R1, (R13)");
+    this.emitLoadLocal(jOff, "R2");
+    this.emit("ADD     R1, R2");
+    this.emitStoreLocal(idxOff, "R1");
+    u32 lblNoWrap = this.newLabel();
+    this.emitLoadLocal(idxOff, "R1");
+    this.emitLoadInt(n, "R2");
+    this.emit("SLT     R1, R2                              ; Still short of the last case");
+    string jw[] = $"JUMP.NZ R1, L_selnowrap_{lblNoWrap}";
+    this.emit(jw);
+    jw.destroy();
+    this.emitLoadLocal(idxOff, "R1");
+    this.emitLoadInt(n, "R2");
+    this.emit("SUB     R1, R2");
+    this.emitStoreLocal(idxOff, "R1");
+    string lw[] = $"L_selnowrap_{lblNoWrap}";
+    this.emitLabel(lw);
+    lw.destroy();
+    u32 lblNextJ = this.newLabel();
+    for (u32 k : 0..n) {
+        SelectCase sc = ss.cases.get(k);
+        if (!sc.exists() || !sc.chan.exists()) continue;
+        u32 lblSkip = this.newLabel();
+        this.emitLoadLocal(idxOff, "R1");
+        this.emitLoadInt(k, "R2");
+        this.emit("SUB     R1, R2                              ; This case's turn to look at");
+        string js[] = $"JUMP.NZ R1, L_selsk_{lblSkip}";
+        this.emit(js);
+        js.destroy();
+        if (gOff[k] != 0) {
+            this.emitLoadLocal(gOff[k], "R1");
+            string jg[] = $"JUMP.Z  R1, L_selnextj_{lblNextJ}";
+            this.emit(jg);
+            jg.destroy();
+        }
+        string endType[] = this.chanEndOf(sc.chan);
+        string elem[] = chanElem(endType);
+        endType.destroy();
+        u32 kw = this.chanWords(elem);
+        elem.destroy();
+        Err re = this.genChanReady(sc.chan, !sc.isSend, kw);
+        if (re.failed()) return re;
+        string jr[] = $"JUMP.Z  R1, L_selnextj_{lblNextJ}";
+        this.emit(jr);
+        jr.destroy();
+        this.emitLoadInt(k + 1, "R1");
+        this.emitStoreLocal(pickOff, "R1");
+        string jn[] = $"JUMP    L_selnextj_{lblNextJ}";
+        this.emit(jn);
+        jn.destroy();
+        string ls[] = $"L_selsk_{lblSkip}";
+        this.emitLabel(ls);
+        ls.destroy();
+    }
+    string lnj[] = $"L_selnextj_{lblNextJ}";
+    this.emitLabel(lnj);
+    lnj.destroy();
+    this.emitLoadLocal(jOff, "R1");
+    this.emit("LD      R2, 1");
+    this.emit("ADD     R1, R2");
+    this.emitStoreLocal(jOff, "R1");
+    this.emitLoadLocal(pickOff, "R1");
+    string jp[] = $"JUMP.Z  R1, L_selj_{lblJ}";
+    this.emit(jp);
+    jp.destroy();
+    string ld[] = $"L_seldone_{lblDone}";
+    this.emitLabel(ld);
+    ld.destroy();
+    this.emitLoadLocal(pickOff, "R1");
+    string jdisp[] = $"JUMP.NZ R1, L_seldispatch_{lblDispatch}";
+    this.emit(jdisp);
+    jdisp.destroy();
+    // Nothing can go ahead: the default, or wait for a case to be ready
+    if (ss.defaultBody.exists()) {
+        this.emitLoadInt(n + 1, "R1");
+        this.emitStoreLocal(pickOff, "R1");
+    } else {
+        string lrp[] = $"JUMP    L_selpoll_{lblPoll}";
+        this.emit(lrp);
+        lrp.destroy();
+    }
+    string lds[] = $"L_seldispatch_{lblDispatch}";
+    this.emitLabel(lds);
+    lds.destroy();
+    // Round robin: the case after the one chosen goes first next time
+    u32 lblNoNext = this.newLabel();
+    this.emitLoadLocal(pickOff, "R1");
+    this.emitLoadInt(n + 1, "R2");
+    this.emit("SLT     R1, R2                              ; A case, and not the default");
+    string jnn[] = $"JUMP.Z  R1, L_selnonext_{lblNoNext}";
+    this.emit(jnn);
+    jnn.destroy();
+    this.emitLoadLocal(pickOff, "R1");
+    string lgn[] = $"LOAD32  R13, g___selnext_{rid}";
+    this.emit(lgn);
+    lgn.destroy();
+    this.emit("ST32    (R13), R1");
+    u32 lblNextDone = this.newLabel();
+    this.emitLoadLocal(pickOff, "R1");
+    this.emitLoadInt(n, "R2");
+    this.emit("SLT     R1, R2                              ; Past the last case");
+    string jnd[] = $"JUMP.NZ R1, L_selnextdone_{lblNextDone}";
+    this.emit(jnd);
+    jnd.destroy();
+    string lgn2[] = $"LOAD32  R13, g___selnext_{rid}";
+    this.emit(lgn2);
+    lgn2.destroy();
+    string lgn0[] = "LD      R1, 0";
+    this.emit(lgn0);
+    this.emit("ST32    (R13), R1");
+    string lnd[] = $"L_selnextdone_{lblNextDone}";
+    this.emitLabel(lnd);
+    lnd.destroy();
+    string lnn[] = $"L_selnonext_{lblNoNext}";
+    this.emitLabel(lnn);
+    lnn.destroy();
+    // The chosen case: its operation, then its body
+    if (!this.loops.exists()) this.loops = LoopLabelList.create();
+    this.loops.add(LoopLabels.create(breakLbl: lblExit, contLbl: lblPoll));
+    for (u32 k : 0..n) {
+        SelectCase sc = ss.cases.get(k);
+        if (!sc.exists()) continue;
+        u32 lblNo = this.newLabel();
+        this.emitLoadLocal(pickOff, "R1");
+        this.emitLoadInt(k + 1, "R2");
+        this.emit("SUB     R1, R2                              ; This case was chosen");
+        string jm[] = $"JUMP.NZ R1, L_selnotchosen_{lblNo}";
+        this.emit(jm);
+        jm.destroy();
+        Err oe = this.genSelectOp(sc);
+        if (oe.failed()) return oe;
+        if (sc.body.exists()) {
+            Err be = this.genStmt(sc.body);
+            if (be.failed()) return be;
+        }
+        string jx[] = $"JUMP    L_lbrk_{lblExit}";
+        this.emit(jx);
+        jx.destroy();
+        string lm[] = $"L_selnotchosen_{lblNo}";
+        this.emitLabel(lm);
+        lm.destroy();
+    }
+    if (ss.defaultBody.exists()) {
+        Err dbe = this.genStmt(ss.defaultBody);
+        if (dbe.failed()) return dbe;
+    }
+    this.loops.count--;
+    // `break` in a case leaves the select, and names its label `L_lbrk_`
+    string lx[] = $"L_lbrk_{lblExit}";
+    this.emitLabel(lx);
+    lx.destroy();
+    return Err.none;
+}
+
 // ------------------------------------------------------------- statements
 
 Err CodeGen.emitDefersFrom(u32 minDepth, bool pop) {
@@ -2095,6 +2864,25 @@ Err CodeGen.genStmt(Stmt s) {
         }
         case VarDeclStmt vd: {
             if (vd.name.exists()) {
+                // A channel end is its channel number: one word, whatever its
+                // message type (CSP layer 1, AT 10.16)
+                {
+                    string endTy[] = typeRefName(vd.ty);
+                    if (isChanEndType(endTy)) {
+                        this.addChanEnd(vd.name, endTy);
+                        endTy.destroy();
+                        s32 eoff = this.addLocal(vd.name);
+                        if (vd.init.exists()) {
+                            Err ee = this.genExpr(vd.init);
+                            if (ee.failed()) return ee;
+                            this.emitStoreLocal(eoff, "R1");
+                        } else {
+                            this.emitStoreLocal(eoff, "R0");
+                        }
+                        return Err.none;
+                    }
+                    endTy.destroy();
+                }
                 string tname[64] = "u32";
                 if (vd.ty.exists() && vd.ty.name.exists()) tname = vd.ty.name;
                 // A reference (`ref T x`, or `T x = T.create()`) holds an address:
@@ -2121,6 +2909,33 @@ Err CodeGen.genStmt(Stmt s) {
                 if (asRef && vd.arrayLen == 0) off = this.addLocalTypedPtr(vd.name, tname, 0, true);
                 else off = this.addLocalTyped(vd.name, tname, vd.arrayLen);
                 bool wideVar = !asRef && vd.arrayLen == 0 && isWideName(tname);
+                // `T x = @c`: the message's words go into the local, in place
+                if (vd.init.exists() && vd.init.kind == ChanRecvExpr) {
+                    ChanRecvExpr vcr = vd.init.as(ChanRecvExpr);
+                    string endTy[] = this.chanEndOf(vcr.chan);
+                    string velem[] = chanElem(endTy);
+                    endTy.destroy();
+                    bool vscalar = isChanWordType(velem);
+                    u32 vk = this.chanWords(velem);
+                    velem.destroy();
+                    if (vscalar) {
+                        Err ce0 = this.genExpr(vcr.chan);
+                        if (ce0.failed()) return ce0;
+                        this.emitCopy("R2", "R1");
+                        this.emit("FIFO.R  R1, R2                              ; The message");
+                        this.emitStoreLocal(off, "R1");
+                        return Err.none;
+                    }
+                    this.emitLocalAddr(off);
+                    this.emitCopy("R4", "R13");
+                    this.emit("PUSH32  R4                                  ; Where the message goes");
+                    Err ce1 = this.genExpr(vcr.chan);
+                    if (ce1.failed()) return ce1;
+                    this.emitCopy("R2", "R1");
+                    this.emit("POP32   R4");
+                    this.emitChanReadInto(vk, vscalar);
+                    return Err.none;
+                }
                 if (vd.init.exists()) {
                     if (heapStr) {
                         this.usesStrDup = true;
@@ -2154,8 +2969,17 @@ Err CodeGen.genStmt(Stmt s) {
             return Err.none;
         }
         case ExprStmt es: {
-            if (es.expr.exists()) return this.genExpr(es.expr);
-            return Err.none;
+            if (!es.expr.exists()) return Err.none;
+            // `@c;` on its own: the message is read and kept nowhere (AT 10.16)
+            if (es.expr.kind == ChanRecvExpr) {
+                ChanRecvExpr cr = es.expr.as(ChanRecvExpr);
+                return this.genChanRecvDrop(cr.chan);
+            }
+            return this.genExpr(es.expr);
+        }
+        case ChanSendStmt cs: {
+            // `c @= x` (CSP layer 1, AT 10.16)
+            return this.genChanSend(cs.chan, cs.value);
         }
         case StepStmt st: {
             if (st.target.exists() && st.target.kind == IdentExpr) {
@@ -2426,6 +3250,9 @@ Err CodeGen.genStmt(Stmt s) {
             this.loops.count--;
             return Err.none;
         }
+        case SelectStmt ss: {
+            return this.genSelect(ss);
+        }
         case SwitchStmt sw: {
             if (!sw.subject.exists() || !sw.body.exists() || sw.body.kind != BlockStmt) return Err.none;
             BlockStmt blk = sw.body.as(BlockStmt);
@@ -2540,6 +3367,26 @@ void CodeGen.countLocals(Stmt s, u32 countRef[]) {
             countRef[0] += 2; // loop var + hidden end bound
             if (fr.body.exists()) this.countLocals(fr.body, countRef);
         }
+        case SelectStmt ss: {
+            // the pick, j and idx; then each case's guard and variable
+            countRef[0] += 3;
+            if (ss.cases.exists()) {
+                for (u32 i : 0..ss.cases.count) {
+                    SelectCase sc = ss.cases.get(i);
+                    if (!sc.exists()) continue;
+                    if (sc.guard.exists()) countRef[0]++;
+                    if (sc.declName.exists()) {
+                        string tname[64] = "u32";
+                        if (sc.declTy.exists() && sc.declTy.name.exists()) tname = sc.declTy.name;
+                        u32 elemWords = this.structBytes(tname) / 4;
+                        if (elemWords == 0) elemWords = 1;
+                        countRef[0] += elemWords;
+                    }
+                    if (sc.body.exists()) this.countLocals(sc.body, countRef);
+                }
+            }
+            if (ss.defaultBody.exists()) this.countLocals(ss.defaultBody, countRef);
+        }
         default: break;
     }
 }
@@ -2616,6 +3463,17 @@ Err CodeGen.genFunc(FuncDecl func) {
         if (!pm.exists() || !pm.name.exists()) continue;
         string ptype[64] = "u32";
         if (pm.ty.exists() && pm.ty.name.exists()) ptype = pm.ty.name;
+        // A channel end is its channel number (CSP layer 1, AT 10.16)
+        {
+            string pendTy[] = typeRefName(pm.ty);
+            if (isChanEndType(pendTy)) {
+                this.addChanEnd(pm.name, pendTy);
+                string pendBuf[64] = "u32";
+                pendBuf = pendTy;
+                ptype = pendBuf;
+            }
+            pendTy.destroy();
+        }
         bool pmWide = isWideName(ptype);
         s32 off = this.addLocalTyped(pm.name, ptype, 0);
         if (slot < 4) {
@@ -3643,6 +4501,12 @@ pub (string[], string[], Err) generateParticleTyped(Program prog, ref string def
                 }
             } else if (d.kind == GlobalVarDecl) {
                 GlobalVarDecl gv = d.as(GlobalVarDecl);
+                // A global channel end is its channel number (AT 10.16)
+                if (!gv.isConst && gv.name.exists()) {
+                    string gendTy[] = typeRefName(gv.ty);
+                    cg.addChanEnd(gv.name, gendTy);
+                    gendTy.destroy();
+                }
                 // A string constant is the text of its literal
                 if (gv.isConst && gv.name.exists() && gv.ty.exists() && gv.ty.name.exists() &&
                     gv.ty.name.equals("string") && gv.init.exists() && gv.init.kind == StringLitExpr) {
@@ -3708,7 +4572,23 @@ pub (string[], string[], Err) generateParticleTyped(Program prog, ref string def
                 GlobalVarDecl gv = d.as(GlobalVarDecl);
                 if (!gv.isConst && gv.name.exists()) {
                     u32 initVal = 0;
-                    if (gv.init.exists() && gv.init.kind == IntLitExpr) {
+                    // A channel end starts as its channel number
+                    if (gv.init.exists() && gv.init.kind == CallExpr) {
+                        CallExpr gc = gv.init.as(CallExpr);
+                        if (gc.callee.exists() && gc.callee.kind == FieldExpr && gc.args.exists() && gc.args.count == 1) {
+                            Expr g0 = gc.args.get(0);
+                            if (g0.exists() && g0.kind == IntLitExpr) {
+                                IntLitExpr gil = g0.as(IntLitExpr);
+                                if (gil.raw.exists()) {
+                                    (u64 gmag, bool gneg, Err gpe) = parseU64Auto(gil.raw, diag);
+                                    if (gpe.ok()) {
+                                        initVal = u32(gmag);
+                                        if (gneg) initVal = 0 - initVal;
+                                    }
+                                }
+                            }
+                        }
+                    } else if (gv.init.exists() && gv.init.kind == IntLitExpr) {
                         IntLitExpr il = gv.init.as(IntLitExpr);
                         if (il.raw.exists()) {
                             (u64 mag, bool neg, Err pe) = parseU64Auto(il.raw, diag);
@@ -3721,6 +4601,15 @@ pub (string[], string[], Err) generateParticleTyped(Program prog, ref string def
                     cg.data.put($"g_{gv.name}:\n    .word 0x{initVal:X8}\n");
                 }
             }
+        }
+    }
+
+    // A select's round robin word, which starts at its first case
+    if (cg.selNexts.exists() && cg.selNexts.count > 0) {
+        for (u32 i : 0..cg.selNexts.count) {
+            SelNext sn = cg.selNexts.get(i);
+            if (!sn.exists()) continue;
+            cg.data.put($"g___selnext_{sn.id}:\n    .word 0x00000000\n");
         }
     }
 
